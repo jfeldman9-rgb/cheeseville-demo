@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1c1240">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Cheeseville: The Long Night</title>
+<link rel="icon" href="assets/portraits/por_bella.png">
+<link rel="stylesheet" href="style.css">
+<script>/* Runs first, so even a failed module load is recorded. */
+window.__slice = { errors: [] };
+(function (log) {
+  addEventListener('error', function (e) { log.push(e.message || 'Could not load ' + (e.target && (e.target.src || e.target.href))); }, true);
+  addEventListener('unhandledrejection', function (e) { log.push(String(e.reason && e.reason.stack || e.reason)); });
+  var say = console.error; console.error = function () { log.push([].map.call(arguments, String).join(' ')); say.apply(console, arguments); };
+})(window.__slice.errors);
+</script>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+</head>
+<body>
+<main id="game">
+  <canvas id="world" aria-label="The Gate district of Cheeseville"></canvas>
+  <pre id="stats" aria-hidden="true" hidden></pre>
+  <div id="spots"></div>
+  <div id="edges" aria-hidden="true"></div>
+  <div id="safe" aria-hidden="true"></div>
+  <button id="sound" class="mute" aria-label="Sound"></button>
+  <div id="stick" hidden><i></i></div>
+
+  <section id="title" class="screen">
+    <h1><span>Cheeseville</span>The Long Night</h1>
+    <div class="cast"><img src="assets/portraits/por_indy.png" alt="Indy"><img src="assets/portraits/por_bella.png" alt="Bella" class="big"><img src="assets/portraits/por_pom_guard.png" alt="Pomeranian guard"></div>
+    <div class="row"><button id="start" class="go">Defend the Gate</button><button id="continue" hidden>Continue</button></div>
+  </section>
+
+  <aside id="plan" hidden>
+    <header><h2 id="planTitle"></h2><p class="purse" id="purse"></p></header>
+    <div class="scroll">
+      <div class="cards" id="cards"></div>
+      <div class="opt"><h3>Court opens to</h3><div class="seg" id="court"><button data-v="main">Main Street</button><button data-v="cellar">Cellar</button></div></div>
+      <div class="opt"><h3>Pom squad</h3><div class="seg" id="posts"></div></div>
+      <p id="belief" hidden></p>
+    </div>
+    <footer><p id="tip" role="status"></p><div class="row"><button id="undo">Undo</button><button id="erase">Erase chalk</button><button id="ready" class="go">Ready</button></div></footer>
+  </aside>
+  <div id="pop" hidden><b id="popName"></b><div class="row"><button id="popMove">Move</button><button id="popSell">Pick up</button></div></div>
+
+  <section id="reply" class="card" hidden>
+    <img src="assets/portraits/por_daisy.png" alt="Queen Daisy"><div><h2>Queen Daisy answers</h2><p id="replyText"></p><div class="row"><button id="fix">Change one thing</button><button id="go" class="go">Go</button></div></div>
+  </section>
+
+  <div id="hud" hidden>
+    <div class="status"><img src="assets/portraits/por_bella.png" alt="Bella"><div><div class="winded"><div id="winded" role="img"></div><small>Winded</small></div><p><b id="wheels"></b> <span id="nightInfo"></span></p><p id="waveInfo"></p></div></div>
+    <div id="haul" hidden><p>The Great Wheel is being stolen</p><i><b></b></i></div>
+    <div id="call" role="status" hidden><img src="assets/portraits/por_tommy.png" alt="Sir Tommy"><p></p><i id="callDir"><svg viewBox="0 0 24 24"><path d="M3 9h9V4l9 8-9 8v-5H3z"/></svg></i></div>
+    <div class="corner"><button id="mini" aria-label="Town map"><canvas width="132" height="150"></canvas></button><div><button id="pause" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button><button class="mute" aria-label="Sound"></button></div></div>
+    <p id="hint" hidden></p>
+    <div id="pad">
+      <button id="bNow"><img src="assets/portraits/por_indy.png" alt=""><span>Tap twice</span></button>
+      <button id="bSquad"><img src="assets/portraits/por_pom_guard.png" alt=""><span></span></button>
+      <button id="bBark"><svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9z"/><path d="M15 8.5q3 3.5 0 7M18 6q5 6 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Bark</span></button>
+      <button id="bRoll"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><g fill="#7a3a00"><circle cx="9" cy="9" r="2"/><circle cx="15" cy="11" r="1.5"/><circle cx="11" cy="15.5" r="1.8"/></g></svg><span>Roll</span></button>
+      <button id="bAttack"><svg viewBox="0 0 24 24"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 11H5z"/></svg><span>Crown</span></button>
+    </div>
+  </div>
+  <div id="shout" hidden><img src="assets/portraits/por_indy.png" alt="Indy"><p>Now, Bella!</p></div>
+
+  <section id="panel" class="card tall" hidden></section>
+</main>
+<noscript>This game needs JavaScript.</noscript>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
