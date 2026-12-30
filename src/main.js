@@ -1,12 +1,13 @@
 // Game flow: title, evening plan, Daisy's reply, one fix, the night, dawn.
 import { Sim, STEP } from './sim.js';
 import * as P from './plan.js';
-import { postAt, NIGHTS, CARDS, SPOTS } from './config.js';
+import { postAt, NIGHTS, CARDS, SPOTS, LAST_LIGHT } from './config.js';
 import { View } from './view.js';
 import { UI, $ } from './ui.js';
 import { Input } from './input.js';
 import { Audio } from './audio.js';
 import { Perf } from './perf.js';
+import { Quality } from './quality.js';
 
 const KEY = 'cheeseville-slice-v1', params = new URLSearchParams(location.search), debug = params.has('debug'), showStats = debug || params.get('stats') === '1';
 const SEED = 1207;                       // the same waves every time, so a night can be learned and tested
@@ -19,7 +20,7 @@ try { view = new View($('#world')); } catch (e) {
 }
 const audio = new Audio(), input = new Input($('#world'), $('#stick'));
 let state = 'title', game = load() || P.newGame(), evening = null, undo = [], reply = null, sim = null, paused = false, acc = 0, last = 0, mapOpen = false, perf = new Perf(), perfText = '', now = 0, edited = false, hold = 0, timeScale = 1, lastResult = null;
-const stats = new Perf(1800);
+const stats = new Perf(1800), quality = new Quality(Math.min(devicePixelRatio || 1, 2), { hold: params.has('keep') });
 const isPlan = () => state === 'plan' || state === 'fix';
 const hudOn = () => state === 'night' || state === 'drop';
 
@@ -40,7 +41,7 @@ function setState(s) {
 const chalk = () => P.affordableChalk(game);
 function counts() { const g = P.copy(game); Object.entries(chalk()).forEach(([s, t]) => { if (!g.items[s]) P.place(g, t, s); }); return P.routeCounts(P.waves(g, state === 'plan' ? null : reply)); }
 function refresh() {
-  const c = counts(); view.drawArrows(c, game.court, true);
+  const c = counts(); view.drawArrows(c, P.courtFor(game), true);
   ui.showPlan({ plan: game, chalk: chalk(), counts: c, fix: state === 'fix', edited, canUndo: undo.length > 0 }); if (state === 'plan') store(game);
 }
 function edit(fn, sound = 'place') {
@@ -61,10 +62,10 @@ const ui = new UI(view, {
   place: (type, spot) => { edit(() => P.place(game, type, spot)); if (game.wheels < 3) { ui.card = null; ui.refresh(); } },
   move: (a, b) => edit(() => P.move(game, a, b)),
   sell: s => edit(() => P.sell(game, s)),
-  court: v => { if (v !== game.court) edit(() => { game.court = v; }, 'turned'); },
+  court: v => { if (v !== P.courtFor(game) || (!game.courtSet && game.chalkCourt)) edit(() => { P.setCourt(game, v); }, 'turned'); },
   post: v => { if (v !== game.post) edit(() => { game.post = v; }, 'squad'); },
   undo: () => { if (!undo.length) return; game = undo.pop(); edited = false; ui.card = ui.moving = null; ui.closePop(); audio.play('ui'); refresh(); },
-  erase: () => edit(() => { game.chalk = {}; }, 'ui'),
+  erase: () => edit(() => { P.erase(game); }, 'ui'),
   ready, fix: changeOne,
   go: () => startNight(),
 });
@@ -73,37 +74,59 @@ const ui = new UI(view, {
 let hinted = {};
 function startNight() {
   audio.unlock(); view.drawArrows({}, '', false); hinted = {}; perf = new Perf(); acc = 0; mapOpen = false; hold = 0; ui.callUntil = ui.shoutUntil = ui.hintUntil = ui.tapUntil = 0;
-  sim = new Sim({ items: game.items, court: game.court, post: game.post, wheels: game.wheels, waves: P.waves(game, reply), memory: game.memory, seed: SEED + game.night });
+  sim = new Sim({ items: game.items, court: game.court, post: game.post, wheels: game.wheels, waves: P.waves(game, reply), memory: game.memory, seed: SEED + game.night, dawn: P.dawnOf(game) });
+  ui.newSky(sim); for (const s of SPOTS) if (!game.items[s.id]) view.world.setItem(s.id, s, null);      // no chalk left behind
   lastResult = null; paused = false;
   sim.isVisible = (x, z) => view.mode === 'night' && view.visible(x, z);
   if (params.has('stress')) for (let i = 0; i < 20; i++) { const c = sim.spawn('grunt', 'main'); c.x = (i % 5) - 2; c.z = -14 + Math.floor(i / 5) * 2; c.px = c.x; c.pz = c.z; sim.route(c); }
   view.focus.set(sim.bella.x, 0, sim.bella.z); view.yaw = 0; view.mood = 'night'; view.setMode('night', 2.5); setState('drop');
 }
 const TOUCH = matchMedia('(pointer: coarse)').matches;
+// Indy's tips. Short, one at a time, and each only once a night.
 const HINTS = [
-  [1, 'move', () => TOUCH ? 'Drag on the left to move. Tap Crown to bonk cats.' : 'WASD to move, J or click to bonk, K to bark, Space to roll.'],
-  [13, 'bark', () => TOUCH ? 'Bark knocks cats back and points the Gouda Gun.' : 'K barks: it knocks cats back and points the Gouda Gun.'],
+  [1, 'move', () => TOUCH ? 'Drag on the left to run. Tap Crown to bonk.' : 'WASD to run, J to bonk, K to bark, Space to roll.'],
+  [7, 'goal', () => 'Keep the Great Wheel safe until dawn!'],
+  [14, 'bark', () => 'Bark shoves cats back. Shove them at a net!'],
 ];
-const onCourt = () => sim.court.charges > 0 && sim.cats.some(c => sim.hittable(c) && Math.hypot(c.x, c.z) < 5);
-const courtHint = () => `Cats on the round court! ${TOUCH ? 'Tap Indy' : 'Press E'} twice to turn it under them. It works best on a crowd.`;
+const onCourt = () => sim.court.charges > 0 && sim.cats.filter(c => sim.hittable(c) && Math.hypot(c.x, c.z) < 5.5).length;
+const courtHint = () => `Cats on the court! ${TOUCH ? 'Tap me' : 'Press E'} twice to turn it.`;
+const hasNet = () => sim.items.some(i => i.type === 'net');
+function tip(key, text, secs = 4.5, wait = true) {
+  if (hinted[key] || wait && (ui.hintUntil > now || hold > 0 || sim.moving())) return;
+  hinted[key] = true; ui.hint(text, now, secs);
+}
 function handle(e) {
   const pan = e.x === undefined ? 0 : Math.max(-0.9, Math.min(0.9, (e.x - sim.bella.x) / 12));
   if (e.type === 'strike') { if (e.n) audio.play('hit', pan); } else audio.play(e.type, pan, e.cat);
   view.react(e);
   if (e.type === 'call') ui.call(e, now);
-  if (e.type === 'now') { ui.shoutUntil = now + 1.2; ui.hintUntil = 0; view.setMode('now', 0.35); hold = 1.15; }
-  if (e.type === 'haul') ui.hint('Bonk the cats pulling the Great Wheel!', now);
-  if (e.type === 'turned' && sim.squad.mode === 'follow' && !hinted.rewind) { hinted.rewind = true; ui.hint(`Leave the squad on the court to rewind it for a second turn.`, now, 6); }
+  if (e.type === 'now') { ui.shout('Now, Bella!', now); ui.hintUntil = ui.callUntil = 0; view.setMode('now', 0.35); hold = 1.15; }
+  if (e.type === 'sunrise') { ui.shout(e.swept ? 'Every cat caught!' : 'Dawn! You held!', now, 2.4); ui.hintUntil = ui.callUntil = 0; if (mapOpen) toggleMap(); }
+  if (e.type === 'net') ui.pop(`+${e.n} caught`, e.x, e.z, now);
+  if (game.night === 0) {
+    if (e.type === 'helmet') tip('helmet', 'Helmet off! He will be back without it.');
+    if (e.type === 'dazed') tip('dazed', hasNet() ? 'Seeing stars! Knock him into a net.' : 'He gets back up. Only a net would keep him.');
+    if (e.type === 'net') tip('net', 'Got them! Cats in a net stay caught.');
+  }
+  if (e.type === 'haul' && !(hinted.haulNext > sim.time)) { hinted.haulNext = sim.time + 30; ui.hint('They have the Great Wheel! Bonk the pullers!', now, 4); }
+  if (e.type === 'turned' && sim.squad.mode === 'follow') tip('rewind', 'Leave the Poms on the court to wind it back.', 5, false);
   if (e.type === 'curl') ui.hint('Bella needs a breather. The Poms have her.', now, 2.6);
 }
+// With ?stats=1, each night ends with numbers that can be copied and sent.
+function phoneNumbers(night, outcome) {
+  if (!showStats) return '';
+  const text = perf.card(view, quality, `Night ${night + 1}, ${outcome}`);
+  setTimeout(() => { const b = $('#copyStats'); if (b) b.onclick = () => { const done = ok => { b.textContent = ok ? 'Copied' : 'Select and copy it'; }; navigator.clipboard ? navigator.clipboard.writeText(text).then(() => done(true), () => done(false)) : done(false); }; });
+  return `<div class="phone"><pre>${text}</pre><button id="copyStats">Copy these numbers</button></div>`;
+}
 function endNight() {
-  const r = sim.result(), night = game.night; perfText = perf.report(view); mapOpen = false; paused = false; lastResult = r.outcome;
+  const r = sim.result(), night = game.night; perfText = perf.report(view); const numbers = phoneNumbers(night, r.outcome); mapOpen = false; paused = false; lastResult = r.outcome;
   if (r.outcome === 'won') {
     const d = P.dawn(game, r); game = d.next; store(game); view.mood = 'dawn'; view.setMode('window', 3); setState('dawn');
-    ui.dawn(night, r, d, [{ t: 'Continue', go: true, f: continueDawn }]);
+    ui.dawn(night, r, d, [{ t: 'Continue', go: true, f: continueDawn }], numbers);
   } else {
     view.mood = 'dusk'; view.setMode('window', 2); setState('lost');
-    ui.panel(`<div class="head"><img src="assets/portraits/por_daisy.png" alt="Queen Daisy"><div><h2>The Great Wheel was taken!</h2><p>Daisy's cats got it out of the gate. Bella is already planning how to win it back.</p></div></div>`, [{ t: 'Retry night', go: true, f: continueDawn }]);
+    ui.panel(`<div class="head"><img src="assets/portraits/por_daisy.png" alt="Queen Daisy"><div><h2>The Great Wheel was taken!</h2><p>Daisy's cats got it out of the gate with ${ui.clock(sim.dawnAt - sim.time)} left until dawn. ${r.netted ? `You caught ${r.netted} cats.` : 'Not one cat was caught.'}</p><p>${game.night === 0 && !hasNet() ? 'Only nets keep cats. Try the plan Indy draws in chalk.' : 'Bella is already planning how to win it back.'}</p></div></div>${numbers}`, [{ t: 'Retry night', go: true, f: continueDawn }]);
   }
 }
 // On from a dawn or lose panel.
@@ -133,7 +156,7 @@ function setMute(v) {
 }
 function toggleMute() { setMute(!audio.muted); if (!audio.muted) { audio.unlock(); audio.play('ui'); } }
 function toggleMap() { if (state !== 'night' || paused || hold > 0) return; mapOpen = !mapOpen; view.setMode(mapOpen ? 'map' : 'night', 0.45); layout(); }
-input.on = { pause: () => pause(!paused), map: toggleMap, squad: () => sim?.toggleSquad(), tap: () => { audio.play('tap'); ui.tapUntil = now + 0.5; }, now: () => { audio.play('tap'); if (mapOpen) toggleMap(); if (sim && !sim.nowBella()) { audio.play('no'); if (sim.court.charges < 1) ui.hint('The Great Move is spent. A squad on the court can rewind it once.', now, 3); } } };
+input.on = { pause: () => pause(!paused), map: toggleMap, squad: () => sim?.toggleSquad(), tap: () => { audio.play('tap'); ui.tapUntil = now + 0.5; }, now: () => { audio.play('tap'); if (mapOpen) toggleMap(); if (sim && !sim.nowBella()) { audio.play('no'); if (sim.court.charges < 1) ui.hint(sim.court.rewound ? 'The court has done all it can tonight.' : 'Used up! Poms standing on the court wind it back.', now, 3); } } };
 input.button($('#bAttack'), 'attack'); input.button($('#bRoll'), 'roll'); input.button($('#bBark'), 'bark'); input.button($('#bSquad'), () => input.on.squad()); input.button($('#bNow'), () => input.tapIndy());
 for (const b of document.querySelectorAll('.mute')) b.onclick = toggleMute;
 let quiet = ''; try { quiet = localStorage.getItem(MUTE); } catch { /* fine without */ }
@@ -155,7 +178,7 @@ function layout() {
   el.style.width = w + 'px'; el.style.height = h + 'px'; el.style.transform = vv ? `translate(${vv.offsetLeft}px,${vv.offsetTop}px)` : '';
   const pad = getComputedStyle($('#safe')), px = k => parseFloat(pad['padding' + k]) || 0, safe = view.safe = { l: px('Left'), r: px('Right'), t: px('Top'), b: px('Bottom') };
   const i = view.inset = { l: 6 + safe.l, r: 6 + safe.r, t: 6 + safe.t, b: 6 + safe.b };
-  if (hudOn()) { const o = el.getBoundingClientRect(); view.hudBoxes = ['#pad', '.corner', '.status'].map(q => { const r = $(q).getBoundingClientRect(); return { l: r.left - o.left, r: r.right - o.left, t: r.top - o.top, b: r.bottom - o.top }; }); }
+  if (hudOn()) { const o = el.getBoundingClientRect(); view.hudBoxes = ['#sky', '#pad', '.corner', '.status'].map(q => { const r = $(q).getBoundingClientRect(); return { l: r.left - o.left, r: r.right - o.left, t: r.top - o.top, b: r.bottom - o.top }; }); }
   if (isPlan()) { const b = $('#plan').getBoundingClientRect(); if (w > h) i.r = w - b.left + 4; else i.b = h - b.top + 4; } else if (state === 'reply') { if (h <= 480 && w > h) i.r = $('#reply').offsetWidth + 14; else i.b = Math.min(h * 0.45, $('#reply').offsetHeight + 18); }
   view.resize(w, h);
 }
@@ -163,14 +186,12 @@ for (const t of [window, window.visualViewport]) t?.addEventListener('resize', l
 addEventListener('orientationchange', () => setTimeout(layout, 250));
 
 // ---------- loop ----------
-let slow = 0, lastDebug = 0, lastStats = 0;
-function adapt(dt) {                    // drop resolution, then shadows, if the phone struggles
-  slow = Math.max(0, slow + (dt > 0.022 ? dt : -dt * 0.5)); if (slow < 3) return; slow = 0;
-  if (view.ratio > 1) view.setRatio(Math.max(1, view.ratio - 0.35)); else if (view.renderer.shadowMap.enabled && !params.has('keep')) { view.renderer.shadowMap.enabled = false; view.world.moon.castShadow = false; view.scene.traverse(o => { if (o.material) o.material.needsUpdate = true; }); }
-}
+let lastDebug = 0, lastStats = 0;
 function frame(t) {
   requestAnimationFrame(frame);
   const raw = Math.max(0, (t - last) / 1000); last = t; const dt = Math.min(timeScale > 1 ? 0.25 : 0.05, raw); now = t / 1000;
+  // Sharpness and shadows go down when the phone struggles and come back when it runs smoothly. See quality.js.
+  if (!document.hidden && quality.frame(raw)) { view.setRatio(quality.now.ratio); view.setShadows(quality.now.shadows); }
   if (state === 'drop' && !paused && view.blend >= 1) setState('night');
   if (state === 'night' && !paused && sim) {
     if (hold > 0 && (hold -= dt) <= 0) view.setMode('night', 0.5);
@@ -179,18 +200,20 @@ function frame(t) {
     if (acc < STEP) { Object.assign(input.once, once); once = {}; }
     while (acc >= STEP && !sim.outcome) { sim.step({ ...dir, ...once }); once = {}; acc -= STEP; }
     for (const e of sim.drain()) handle(e);
-    if (game.night === 0) for (const [at, k, f] of HINTS) if (sim.time > at && !hinted[k]) { hinted[k] = true; ui.hint(f(), now, 6); }
-    if (!hinted.now && onCourt()) { hinted.now = true; if (game.night === 0) ui.hint(courtHint(), now, 7); }
-    if (game.night === 1 && sim.time > 1 && !hinted.n2) { hinted.n2 = true; ui.hint('Big Chonk is coming tonight. Swiss floors stop him, and Roll hits hardest.', now, 6); }
-    perf.add(raw * 1000, sim.cats.length, sim.court.phase === 'turn'); adapt(raw);
+    if (game.night === 0) for (const [at, k, f] of HINTS) if (sim.time > at) tip(k, f(), 5.5);
+    if (!hinted.now && game.night === 0 && onCourt() >= 3) tip('now', courtHint(), 6, false);
+    if (game.night === 1 && sim.time > 1) tip('n2', 'Big Chonk comes tonight. Roll hits him hardest.', 5.5);
+    if (sim.dawnAt - sim.time < LAST_LIGHT && !hinted.light) { hinted.light = true; audio.play('firstlight'); }
+    perf.add(raw * 1000, sim.cats.length, sim.court.phase === 'turn');
     if (sim.outcome) { hold = 0; endNight(); }
   }
   const post = postAt(game.post, game.items), drop = state === 'drop' ? Math.max(1, timeScale) : 1;
-  view.frame(paused ? 0 : dt, state === 'night' || state === 'drop' ? sim : null, Math.min(1, acc / STEP), { ...game, showChalk: state === 'plan' ? chalk() : null, postAt: post }, paused ? 0 : Math.min(0.5, raw) * drop);
-  if (showStats && !document.hidden) { stats.add(raw * 1000, 0, false); if (t - lastStats > 400) { lastStats = t; $('#stats').textContent = stats.brief(view); } }
+  view.frame(paused ? 0 : dt, state === 'night' || state === 'drop' ? sim : null, Math.min(1, acc / STEP), { ...game, court: state === 'title' ? 'main' : P.courtFor(game), showChalk: state === 'plan' ? chalk() : null, postAt: post }, paused ? 0 : Math.min(0.5, raw) * drop);
+  if (state === 'night' && !paused) perf.scene(view.renderer.info.render);
+  if (showStats && !document.hidden) { stats.add(raw * 1000, 0, false); if (t - lastStats > 400) { lastStats = t; $('#stats').textContent = stats.brief(view, quality); } }
   if (isPlan() || state === 'reply') ui.placeSpots();
   if (hudOn() && sim) { ui.hud(sim, now); ui.markers(sim); if (((t / 100) | 0) !== lastDebug) { lastDebug = (t / 100) | 0; ui.minimap(sim); } }
-  audio.tick(sim ? Math.min(1, sim.cats.length / 16) : 0);
+  audio.tick(sim ? Math.min(1, sim.cats.length / 28) : 0);
 }
 
 // ---------- test hooks ----------
@@ -208,7 +231,8 @@ Object.assign(window.__slice, {
     return {
       phase: state, paused, night: Math.min(game.night + (state === 'dawn' ? 0 : 1), NIGHTS.length), wheels: hudOn() ? sim.wheels : game.wheels, greatWheelSafe: lastResult !== 'lost',
       catsAlive: hudOn() ? sim.cats.filter(c => sim.active(c)).length : 0, catsCaptured: sim ? sim.stats.netted : 0,
-      bellaWinded: b ? +(1 - b.pluck / b.maxPluck).toFixed(3) : 0, courtPosition: (sim ? sim.court.pos : game.court) === 'main' ? 'A' : 'B', placed: items, result: lastResult,
+      bellaWinded: b ? +(1 - b.pluck / b.maxPluck).toFixed(3) : 0, courtPosition: (sim ? sim.court.pos : P.courtFor(game)) === 'main' ? 'A' : 'B', placed: items, result: lastResult,
+      dawnIn: hudOn() ? Math.max(0, Math.ceil(sim.dawnAt - sim.time)) : null, helmetsOff: sim ? sim.stats.chased : 0,
     };
   },
   start() { start(); return true; },
@@ -217,7 +241,7 @@ Object.assign(window.__slice, {
   go() { if (state === 'plan') ready(); if (state !== 'reply' && state !== 'fix') return false; startNight(); return true; },
   continueDawn,
   place: (type, spotId) => edit(() => P.place(game, type, spotId)),
-  setCourt(pos) { const v = COURT[pos]; if (!v || !isPlan()) return false; return v === game.court || edit(() => { game.court = v; }, 'turned'); },
+  setCourt(pos) { const v = COURT[pos]; if (!v || !isPlan()) return false; return v === P.courtFor(game) && (game.courtSet || !game.chalkCourt) || edit(() => { P.setCourt(game, v); }, 'turned'); },
   winNight: () => force('won'), loseNight: () => force('lost'),
   triggerTwoTaps() { if (state !== 'night' || paused || !sim.nowBella()) return false; if (mapOpen) toggleMap(); return true; },
   toggleSquad() { if (!hudOn()) return null; sim.toggleSquad(); return sim.squad.mode; },
@@ -225,5 +249,5 @@ Object.assign(window.__slice, {
   types: Object.keys(CARDS), spots: SPOTS.map(s => s.id),
 });
 setState('title'); $('#stats').hidden = !showStats; if (params.get('skipintro') === '1') start();
-if (debug) window.__cv = { view, ui, input, P, get sim() { return sim; }, get state() { return state; }, get game() { return game; }, get perfText() { return perfText; }, set game(g) { game = g; }, startEvening, NIGHTS };
+if (debug) window.__cv = { view, ui, input, P, quality, audio, get sim() { return sim; }, get state() { return state; }, get game() { return game; }, get perfText() { return perfText; }, set game(g) { game = g; }, startEvening, NIGHTS };
 requestAnimationFrame(t => { last = t; frame(t); });

@@ -4,6 +4,8 @@
 // Swapping in a GLB: give it nodes named after the parts in PIVOT (body, head, armL, armR,
 // legL, legR, tail, cape), 1 unit = 1 m, facing +Z, feet at the origin. Each part needs
 // position, normal and color attributes, plus `hull` (smoothed normals) for the outline.
+// Cats also need a separate `hat` node: the helmet pops off the first time a cat is beaten, so the head
+// underneath must look right without it.
 import { Builder, G } from './geom.js';
 
 // GLB file name -> loaded parts, or null while the model does not exist yet.
@@ -21,17 +23,20 @@ export const ASSET_MANIFEST = {
 const GOLD = 0xffc53d, BLACK = 0x171021;
 // Joint positions shared by every character. GLB parts are authored relative to these.
 export const PIVOT = {
-  body: [0, 0, 0], head: [0, 0.6, 0.02], armL: [0.25, 0.52, 0.04], armR: [-0.25, 0.52, 0.04],
+  body: [0, 0, 0], head: [0, 0.6, 0.02], armL: [0.27, 0.52, 0.04], armR: [-0.27, 0.52, 0.04],
   legL: [0.13, 0.2, 0], legR: [-0.13, 0.2, 0], tail: [0, 0.3, -0.2], cape: [0, 0.6, -0.12],
+  hat: [0, 0.6, 0.02],               // moves with the head until it is knocked off
 };
 
-function eyes(b, iris, y = 0.24, z = 0.33, gap = 0.155, r = 0.092) {
+function eyes(b, iris, shape = G.ball, y = 0.24, z = 0.33, gap = 0.155, r = 0.092) {
+  b.fine = true;
   for (const s of [-1, 1]) {
-    b.add(G.ball, 0xffffff, s * gap, y, z - 0.03, r * 1.12, r * 1.22, r * 0.6);
-    b.add(G.ball, iris, s * gap, y, z, r * 0.95, r * 1.05, r * 0.55);
-    b.add(G.ball, BLACK, s * gap, y, z + 0.03, r * 0.62, r * 0.72, r * 0.4);
+    b.add(shape, 0xffffff, s * gap, y, z - 0.03, r * 1.12, r * 1.22, r * 0.6);
+    b.add(shape, iris, s * gap, y, z, r * 0.95, r * 1.05, r * 0.55);
+    b.add(shape, BLACK, s * gap, y, z + 0.03, r * 0.62, r * 0.72, r * 0.4);
     b.add(G.small, 0xffffff, s * gap + 0.03, y + 0.04, z + 0.06, r * 0.26);
   }
+  b.fine = false;
 }
 function fur(b, color, y, r, n, len) {         // fluffy ruff around the cheeks
   for (let i = 0; i < n; i++) {
@@ -59,19 +64,19 @@ function critter(o) {
   p.body.add(G.ball, o.belly || o.fur, 0, 0.35, 0.05 * w, 0.18 * w, 0.21, 0.19 * w);
   if (o.tunic) { p.body.add(G.drum, o.tunic, 0, 0.42, 0, 0.27 * w, 0.32, 0.245 * w); p.body.add(G.cyl, GOLD, 0, 0.29, 0, 0.272 * w, 0.04, 0.25 * w); }
   p.body.add(G.cyl, o.collar || GOLD, 0, 0.6, 0, 0.2 * w, 0.06, 0.18 * w);
-  p.body.add(G.small, o.gem || 0xffdf73, 0, 0.56, 0.2 * w, 0.06);
+  p.body.fine = true; p.body.add(G.small, o.gem || 0xffdf73, 0, 0.56, 0.2 * w, 0.06); p.body.fine = false;
   const h = p.head;
   h.add(G.ball, o.fur, 0, 0.23, 0, 0.36, 0.33, 0.33);
   if (o.fluff) fur(h, o.fluff, 0.2, 0.36, 15, 0.2);
   h.add(G.ball, o.muzzle || o.fur, 0, 0.12, 0.27, 0.12, 0.085, 0.1);
-  h.add(G.small, o.nose || BLACK, 0, 0.16, 0.37, 0.04, 0.03, 0.03);
-  eyes(h, o.iris);
+  h.fine = true; h.add(G.small, o.nose || BLACK, 0, 0.16, 0.37, 0.04, 0.03, 0.03); h.fine = false;
+  eyes(h, o.iris, o.crowd ? G.small : G.ball);        // there can be 28 cats, so theirs are simpler
   const [ew, eh, spread, tilt] = o.ears;
   for (const s of [-1, 1]) {
     h.add(G.cone, o.fur, s * spread, 0.5 + eh * 0.25, -0.03, ew, eh, ew * 0.55, 0, 0, -s * tilt);
-    h.add(G.cone, o.inner, s * spread, 0.49 + eh * 0.25, 0.02, ew * 0.62, eh * 0.75, ew * 0.4, 0, 0, -s * tilt);
+    h.fine = true; h.add(G.cone, o.inner, s * spread, 0.49 + eh * 0.25, 0.02, ew * 0.62, eh * 0.75, ew * 0.4, 0, 0, -s * tilt); h.fine = false;
   }
-  for (const [k, s] of [['armL', 1], ['armR', -1]]) { p[k].add(G.small, o.sleeve || o.fur, 0.02 * s, -0.1, 0.03, 0.075, 0.13, 0.08); p[k].add(G.small, o.paw || o.fur, 0.02 * s, -0.2, 0.05, 0.075); }
+  for (const k of ['armL', 'armR']) { p[k].add(G.small, o.sleeve || o.fur, 0, -0.1, 0.03, 0.075, 0.13, 0.08); p[k].add(G.small, o.paw || o.fur, 0, -0.2, 0.05, 0.075); }
   for (const k of ['legL', 'legR']) p[k].add(G.small, o.paw || o.fur, 0, -0.1, 0.03, 0.1, 0.12, 0.13);
   if (o.tail === 'fluff') { p.tail.add(G.ball, o.fluff, 0, 0.16, -0.12, 0.17, 0.23, 0.16, -0.5); fur(p.tail, o.fluff, 0.2, 0.13, 7, 0.16); }
   else for (let i = 0; i < 5; i++) p.tail.add(G.small, i % 2 && o.stripe ? o.stripe : o.fur, 0, i * 0.095, -0.08 - Math.sin(i * 0.6) * 0.1, 0.062);
@@ -83,7 +88,13 @@ function critter(o) {
   return p;
 }
 
-const CAT = { fur: 0x9a86b4, stripe: 0x6d5488, belly: 0xc3b3d6, muzzle: 0xd9cbe8, nose: 0xe88aa8, iris: 0xffc23c, inner: 0xe79ab8, ears: [0.13, 0.26, 0.23, 0.3], tunic: 0x6a2c9c, sleeve: 0x6a2c9c, cape: 0x51208a, collar: GOLD, gem: 0xb04cff, paw: 0xb9a7cf };
+// Under the helmet: flattened fur, one tuft that will not lie down, and a sticking plaster.
+function bareHead(h, tuft) {
+  for (let i = -1; i <= 1; i++) h.add(G.spike, tuft, i * 0.07, 0.6 - Math.abs(i) * 0.03, -0.02, 0.05, 0.2, 0.05, -0.2, 0, -i * 0.5);
+  h.fine = true; h.add(G.box, 0xf0c9a0, 0.13, 0.5, 0.19, 0.17, 0.05, 0.03, -0.75, 0.4, 0.5); h.add(G.box, 0xf0c9a0, 0.13, 0.5, 0.19, 0.05, 0.17, 0.03, -0.75, 0.4, 0.5); h.fine = false;
+}
+
+const CAT = { crowd: true, fur: 0x9a86b4, stripe: 0x6d5488, belly: 0xc3b3d6, muzzle: 0xd9cbe8, nose: 0xe88aa8, iris: 0xffc23c, inner: 0xe79ab8, ears: [0.13, 0.26, 0.23, 0.3], tunic: 0x6a2c9c, sleeve: 0x6a2c9c, cape: 0x51208a, collar: GOLD, gem: 0xb04cff, paw: 0xb9a7cf };
 export const FACTORIES = {
   bella: { glb: 'chr_bella.glb', cap: 1, rim: 0x6f7af4, make: () => critter({
     fur: 0x3a2c54, fluff: 0x33264b, belly: 0x4a3a66, muzzle: 0x54436f, iris: 0xffa51f, inner: 0x8b5a78, ears: [0.12, 0.2, 0.23, 0.35], tail: 'fluff', cape: 0xd81f3c, collar: 0xd81f3c, gem: 0xffd95a,
@@ -104,11 +115,11 @@ export const FACTORIES = {
     fur: 0xf08a35, fluff: 0xe0763d, belly: 0xffc07a, muzzle: 0xffe0b0, iris: 0x2aa5b5, inner: 0xffc9a0, ears: [0.11, 0.18, 0.26, 0.4], tail: 'fluff', tunic: 0x1f8794, sleeve: 0x1f8794, cape: 0x14707f, gem: 0xfff0a0,
     extra: p => { helmet(p.head, 0x3e94ab, GOLD, 0x5a3cff, 0xf0563c);
       p.armL.add(G.rod, 0x4a2c18, 0, -0.12, 0.16, 0.02, 0.3, 0.02, 1.3); p.armL.add(G.cyl, 0xffe08a, 0, -0.26, 0.3, 0.075, 0.13, 0.075); } }) },
-  grunt: { glb: 'cat_grunt.glb', cap: 48, rim: 0x1d0f33, make: () => critter({ ...CAT, extra: p => helmet(p.head, 0x8d8a9e, GOLD, 0xa63cff) }) },
+  grunt: { glb: 'cat_grunt.glb', cap: 48, rim: 0x1d0f33, make: () => critter({ ...CAT, extra: p => { bareHead(p.head, 0x6d5488); helmet(p.hat, 0x8d8a9e, GOLD, 0xa63cff); } }) },
   zoomie: { glb: 'cat_zoomie.glb', cap: 12, rim: 0x1d0f33, make: () => critter({ ...CAT, fur: 0xb7a9c9, stripe: 0x8a5fc0, iris: 0x7dff6a, ears: [0.12, 0.42, 0.22, 0.55], wide: 0.8, tunic: 0x9a35c9, sleeve: 0x9a35c9,
-    extra: p => { p.head.add(G.cyl, 0x4b1d7a, 0, 0.36, 0, 0.36, 0.09, 0.34); for (const s of [-1, 1]) { p.head.add(G.ring, GOLD, s * 0.13, 0.42, 0.3, 0.1, 0.1, 0.1); p.head.add(G.spike, 0xd48cff, s * 0.1, 0.36, -0.42, 0.06, 0.34, 0.04, -1.9); } } }) },
+    extra: p => { bareHead(p.head, 0x8a5fc0); p.hat.add(G.cyl, 0x4b1d7a, 0, 0.36, 0, 0.36, 0.09, 0.34); for (const s of [-1, 1]) { p.hat.add(G.ring, GOLD, s * 0.13, 0.42, 0.3, 0.1, 0.1, 0.1); p.hat.add(G.spike, 0xd48cff, s * 0.1, 0.36, -0.42, 0.06, 0.34, 0.04, -1.9); } } }) },
   chonk: { glb: 'cat_chonk.glb', cap: 4, rim: 0x1d0f33, make: () => critter({ ...CAT, fur: 0x83719f, wide: 1.75, ears: [0.12, 0.2, 0.24, 0.35], tunic: 0x54207f,
-    extra: p => { helmet(p.head, 0x6f6b82, GOLD, 0xa63cff); for (const s of [-1, 1]) p.head.add(G.cone, 0xffe7b0, s * 0.34, 0.5, 0, 0.09, 0.3, 0.09, 0, 0, -s * 0.9); p.body.add(G.ball, 0xc3b3d6, 0, 0.3, 0.2, 0.34, 0.24, 0.26); } }) },
+    extra: p => { bareHead(p.head, 0x5c4a78); helmet(p.hat, 0x6f6b82, GOLD, 0xa63cff); for (const s of [-1, 1]) p.hat.add(G.cone, 0xffe7b0, s * 0.34, 0.5, 0, 0.09, 0.3, 0.09, 0, 0, -s * 0.9); p.body.add(G.ball, 0xc3b3d6, 0, 0.3, 0.2, 0.34, 0.24, 0.26); } }) },
   // Queen Daisy is only a portrait in this slice. Her stand-in is ready for when she takes the field.
   daisy: { glb: 'chr_daisy.glb', cap: 1, rim: 0x2a1530, make: () => critter({
     ...CAT, fur: 0xf4eefc, stripe: 0xe2d6f2, belly: 0xffffff, muzzle: 0xffffff, iris: 0x4fd07a, paw: 0xffffff, gem: 0xa63cff,

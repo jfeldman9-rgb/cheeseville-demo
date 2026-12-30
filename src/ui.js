@@ -1,5 +1,5 @@
 // DOM screens and HUD.
-import { CARDS, SPOTS, SPOT, POSTS, AGES, NIGHTS } from './config.js';
+import { CARDS, SPOTS, SPOT, POSTS, AGES, NIGHTS, LAST_LIGHT, WHEEL_MEDAL } from './config.js';
 import * as P from './plan.js';
 
 export const $ = s => document.querySelector(s);
@@ -14,6 +14,8 @@ const MARK = {
   paw: '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="16" rx="5.5" ry="4.5"/><circle cx="5" cy="10" r="2.4"/><circle cx="9.5" cy="6" r="2.4"/><circle cx="14.5" cy="6" r="2.4"/><circle cx="19" cy="10" r="2.4"/></svg>',
   wheel: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#ffc53d"/><circle cx="9" cy="9" r="2.2" fill="#8a4a00"/><circle cx="15" cy="13" r="2.6" fill="#8a4a00"/><circle cx="9" cy="16" r="1.6" fill="#8a4a00"/></svg>',
 };
+const medal = (on, t) => `<li class="${on ? 'on' : ''}"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14"/><path d="M9 16.5l5 5L23.5 11"/></svg><span>${t}${on ? '' : ' <i>(not yet)</i>'}</span></li>`;
+const pct = f => Math.round((f || 0) * 100) + '%';
 const show = (el, on) => { if (el.hidden === on) el.hidden = !on; };
 
 export class UI {
@@ -31,6 +33,7 @@ export class UI {
     this.labels = ['main', 'alley'].map(r => { const d = document.createElement('div'); d.className = 'route'; $('#spots').append(d); return { r, d }; });
     this.edges = [0, 1, 2].map(() => { const d = document.createElement('div'); d.hidden = true; d.innerHTML = '<i></i><span></span>'; $('#edges').append(d); return d; });
     $('#winded').innerHTML = '<i></i>'.repeat(6);
+    this.pops = [0, 1, 2, 3].map(() => { const d = document.createElement('b'); d.hidden = true; $('#pops').append(d); return { d, until: 0 }; });
     // Daisy's memory, pinned to the route the player defended most.
     this.memo = document.createElement('div'); this.memo.className = 'memo'; $('#spots').append(this.memo);
   }
@@ -52,7 +55,7 @@ export class UI {
     Object.assign(this, state);
     const g = this.plan;
     $('#planTitle').textContent = this.fix ? 'Change one thing?' : `${NIGHTS[g.night].title}: evening`;
-    this.defaultTip = this.fix ? (this.edited ? 'That is your one change. Undo it, or go.' : 'Make one change, or go as you are.') : Object.keys(this.chalk).length ? 'Indy sketched a plan in chalk. Ready builds it, or change anything you like.' : 'Pick a cheese card, then tap a spot.';
+    this.defaultTip = this.fix ? (this.edited ? 'That is your one change. Undo it, or go.' : 'Make one change, or go as you are.') : Object.keys(this.chalk).length ? (g.night === 1 && !g.items.alleyM ? 'Indy left the middle alley to you. Ready builds the rest, or change anything you like.' : 'Indy sketched a plan in chalk. Ready builds it, or change anything you like.') : ![...Object.values(g.items)].some(i => i.type === 'net') ? 'No nets yet. Every cat you beat tonight will get back up.' : 'Pick a cheese card, then tap a spot.';
     const m = g.memory; show($('#belief'), !!m && !this.fix);
     if (m) {
       const where = m.route === 'main' ? 'Main Street' : 'the side alley', trap = { net: 'nets', swiss: 'Swiss floor' }[m.trap];
@@ -68,7 +71,8 @@ export class UI {
     const spend = Object.values(this.chalk).reduce((n, t) => n + CARDS[t].cost, 0), lock = this.fix && this.edited;
     $('#purse').textContent = spend ? `${g.wheels} wheels (chalk ${spend})` : `${g.wheels} wheels`;
     for (const b of $('#cards').children) { b.classList.toggle('on', b.dataset.card === this.card); const c = CARDS[b.dataset.card], moves = c.only && P.gunSpot(g); b.disabled = lock || (!moves && c.cost > g.wheels); b.lastElementChild.textContent = moves ? 'Move (free)' : `${c.cost} wheels`; }
-    for (const b of $('#court').children) { b.classList.toggle('on', b.dataset.v === g.court); b.disabled = lock && b.dataset.v !== g.court; }
+    const open = P.courtFor(g), drawn = !g.courtSet && g.chalkCourt;       // Indy's pick, in chalk, until the player chooses
+    for (const b of $('#court').children) { const v = b.dataset.v; b.classList.toggle('on', v === open && !drawn); b.classList.toggle('drawn', v === drawn); b.setAttribute('aria-pressed', v === open); b.disabled = lock && v !== open; b.lastElementChild.textContent = v === drawn ? "Indy's pick" : ''; }
     for (const b of $('#posts').children) { b.classList.toggle('on', b.dataset.v === g.post); b.disabled = lock && b.dataset.v !== g.post; }
     $('#undo').disabled = !this.canUndo;
     const kind = this.card ? CARDS[this.card].kind : this.moving ? CARDS[g.items[this.moving].type].kind : null;
@@ -92,25 +96,49 @@ export class UI {
     const b = sim.bella;
     const tired = b.maxPluck - b.pluck, meter = $('#winded');
     [...meter.children].forEach((el, i) => el.style.setProperty('--f', Math.max(0, Math.min(1, tired - i)) * 100 + '%')); meter.setAttribute('aria-label', `Winded ${Math.round(tired)} of ${b.maxPluck}`);
-    const left = sim.totalCats - sim.spawned + sim.cats.filter(c => sim.active(c)).length;
-    $('#wheels').textContent = `${sim.wheels} wheels`; $('#nightInfo').textContent = `${left} cats left`; $('#waveInfo').textContent = `Wave ${sim.wave} of ${sim.waveCount}`;
+    this.sky(sim);
+    $('#wheels').textContent = `${sim.wheels} wheels`; $('#nightInfo').textContent = `${sim.stats.netted} caught`; $('#waveInfo').textContent = `Wave ${sim.wave} of ${sim.waveCount}`;
     if (this.callUntil > now) { const y = this.view.yaw, dx = this.callAt.x - b.x, dz = this.callAt.z - b.z; $('#callDir').style.transform = `rotate(${Math.atan2(dx * Math.sin(y) + dz * Math.cos(y), dx * Math.cos(y) - dz * Math.sin(y))}rad)`; }
-    const g = sim.great; show($('#haul'), g.s > 0.5); $('#haul b').style.width = (g.frac || 0) * 100 + '%'; $('#haul p').textContent = g.moving ? 'The Great Wheel is being stolen!' : 'The Great Wheel is rolling home';
+    const g = sim.great; show($('#haul'), g.s > 0.5 && !(this.shoutUntil > now)); $('#haul b').style.width = (g.frac || 0) * 100 + '%'; $('#haul p').textContent = g.moving ? this.pullers(sim) : 'The Great Wheel is rolling home';
     const k = sim.court, n = $('#bNow'), riders = sim.cats.filter(c => sim.hittable(c) && Math.hypot(c.x, c.z) < 6).length;
     n.classList.toggle('used', k.charges < 1); n.classList.toggle('lit', k.charges > 0 && riders >= 3); n.classList.toggle('tapped', this.tapUntil > now); n.lastElementChild.textContent = k.charges < 1 ? 'Used' : this.tapUntil > now ? 'Again!' : 'Tap twice';
     $('#bSquad span').textContent = sim.squad.mode === 'follow' ? 'With me' : { guarding: 'Holding', crewing: 'Crewing', repairing: 'Repairing', rewinding: 'Rewinding' }[sim.squad.job] || 'Holding';
     $('#bBark').classList.toggle('cool', b.barkCool > 0); $('#bRoll').classList.toggle('cool', b.rollCool > 0);
+    const put = [];
+    for (const p of this.pops) {
+      const on = p.until > now; show(p.d, on); if (!on) continue;
+      const q = this.view.project(p.x, 1.6, p.z), x = Math.min(this.view.size.w - 66, Math.max(66, q.x)); let y = Math.max(120, q.y);
+      while (put.some(o => Math.abs(o.x - x) < 130 && Math.abs(o.y - y) < 28)) y += 30;       // two nets at once stack up instead of overlapping
+      put.push({ x, y }); p.d.style.left = x + 'px'; p.d.style.top = y + 'px';
+    }
     show($('#call'), this.callUntil > now); show($('#shout'), this.shoutUntil > now); show($('#hint'), this.hintUntil > now);
   }
-  call(e, now) { $('#call p').textContent = e.text; this.callAt = e; this.callBox = null; this.callUntil = now + 2.8; }
-  hint(text, now, s = 5) { $('#hint').textContent = text; this.hintUntil = now + s; }
+  // The strip of sky: the moon crosses it, cat eyes show when each wave comes, and the right end is dawn.
+  newSky(sim) {
+    const first = {}; for (const w of sim.waves) { const k = w.wave || 1; first[k] = Math.min(first[k] ?? 1e9, w.t); }
+    $('#track').innerHTML = Object.values(first).map(t => `<i class="eyes" style="left:${t / sim.dawnAt * 100}%"></i>`).join('') + '<i class="moon"></i>'; this.moon = $('#track .moon'); this.skyAt = -1;
+  }
+  sky(sim) {
+    const f = Math.min(1, sim.time / sim.dawnAt), left = Math.max(0, Math.ceil(sim.dawnAt - sim.time)); this.moon.style.left = f * 100 + '%'; this.moon.style.transform = `translate(-50%,${-50 - Math.sin(f * Math.PI) * 32}%)`;
+    if (left === this.skyAt) return; this.skyAt = left;
+    const m = Math.floor(left / 60), s = String(left % 60).padStart(2, '0'), el = $('#sky'); $('#dawnIn').textContent = left ? `Dawn ${m}:${s}` : 'Dawn!';
+    el.classList.toggle('light', left <= LAST_LIGHT); if (left % 10 === 0 || !left) el.setAttribute('aria-label', left ? `Dawn in ${m} minutes ${s} seconds` : 'Dawn');
+  }
+  pop(text, x, z, now) { const p = this.pops.find(q => q.until <= now) || this.pops[0]; Object.assign(p, { x, z, until: now + 1.3 }); p.d.textContent = text; p.d.style.animation = 'none'; void p.d.offsetWidth; p.d.style.animation = ''; }
+  pullers(sim) { const n = sim.cats.filter(c => c.state === 'haul').length; return n < 2 ? 'A cat has the Great Wheel!' : `${n} cats have the Great Wheel!`; }
+  shout(text, now, s = 1.2) { $('#shout p').textContent = text; this.shoutUntil = now + s; }
+  call(e, now) { $('#call p').textContent = e.text; $('#callDir').hidden = e.x === null; this.callAt = e; this.boxes = null; this.callUntil = now + 2.8; }
+  hint(text, now, s = 5) { $('#hint p').textContent = text; this.boxes = null; this.hintUntil = now + s; }
+  // Where a pop-up sits on screen, measured once each time it changes.
+  boxOf(id) { const el = $(id); if (el.hidden) return null; const r = el.getBoundingClientRect(), o = $('#game').getBoundingClientRect(); return { l: r.left - o.left, r: r.right - o.left, t: r.top - o.top, b: r.bottom - o.top }; }
   // Up to three markers: a paw for attackers, a wheel for thieves.
   markers(sim) {
     const v = this.view, list = []; const g = sim.great;
+    if (v.mode === 'now') { for (const el of this.edges) show(el, false); return; }         // nothing but the shout on screen
     if (g.moving && !v.visible(g.x, g.z)) list.push({ x: g.x, z: g.z, k: 'wheel', p: -100 });
     for (const c of sim.cats) { if (!sim.active(c) || c.state === 'hole' || c.z < -19 || v.visible(c.x, c.z)) continue; const d = Math.hypot(c.x - sim.bella.x, c.z - sim.bella.z); list.push({ x: c.x, z: c.z, k: c.carry || c.state === 'haul' ? 'wheel' : 'paw', p: d - (c.carry ? 50 : 0) }); }
-    list.sort((a, b) => a.p - b.p); if (this.callUntil > 0 && !$('#call').hidden) { if (!this.callBox) { const r = $('#call').getBoundingClientRect(), o = $('#game').getBoundingClientRect(); this.callBox = { l: r.left - o.left, r: r.right - o.left, t: r.top - o.top, b: r.bottom - o.top }; } } else this.callBox = null;
-    const boxes = [...(v.hudBoxes || []), ...(this.callBox ? [this.callBox] : [])], { w, h } = v.size, out = [], s = v.safe || { l: 0, r: 0, t: 0, b: 0 }, cx = (w + s.l - s.r) / 2, cy = (h + s.t - s.b) / 2, hx = (w - s.l - s.r) / 2 - 38, hy = (h - s.t - s.b) / 2 - 38;
+    list.sort((a, b) => a.p - b.p); const up = `${$('#call').hidden}${$('#hint').hidden}${$('#haul').hidden}`; if (!this.boxes || this.up !== up) { this.up = up; this.boxes = [this.boxOf('#call'), this.boxOf('#hint'), this.boxOf('#haul')].filter(Boolean); }
+    const boxes = [...(v.hudBoxes || []), ...this.boxes], { w, h } = v.size, out = [], s = v.safe || { l: 0, r: 0, t: 0, b: 0 }, cx = (w + s.l - s.r) / 2, cy = (h + s.t - s.b) / 2, hx = (w - s.l - s.r) / 2 - 38, hy = (h - s.t - s.b) / 2 - 38;
     for (const m of list) {
       if (out.length === 3) break;
       const q = v.project(m.x, 0.6, m.z); let dx = q.x - cx, dy = q.y - cy; if (!q.front) { dx = -dx; dy = Math.abs(dy) + h; }
@@ -135,16 +163,18 @@ export class UI {
     const p = $('#panel'); p.innerHTML = html + `<div class="row">${buttons.map((b, i) => `<button data-i="${i}" class="${b.go ? 'go' : ''}">${b.t}</button>`).join('')}</div>`;
     p.querySelectorAll('button[data-i]').forEach(b => { b.onclick = () => buttons[b.dataset.i].f(); }); show(p, true); p.querySelector('.go')?.focus({ preventScroll: true });
   }
-  dawn(night, r, d, buttons) {
+  clock(s) { s = Math.max(0, Math.ceil(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
+  dawn(night, r, d, buttons, extra = '') {
     const names = { main: 'Main Street', alley: 'the side alley' }, ripe = d.ripened.map(x => `${SPOT[x.spot].name}: ${CARDS[x.type].name} is now ${AGES[x.age]}`);
     this.panel(`<div class="head"><img src="assets/portraits/por_bama.png" alt="Bama"><div><h2>Dawn after ${NIGHTS[night].title}</h2><p>Bama has counted the stores.</p></div></div>
-      <dl><dt>Great Wheel</dt><dd>Safe</dd><dt>Cats netted</dt><dd>${r.netted}</dd><dt>Cats sent running</dt><dd>${r.chased}</dd><dt>Wheels stolen</dt><dd>${r.stolen}</dd><dt>Wheels won back</dt><dd>${r.recovered}</dd><dt>Wheels saved</dt><dd>${r.wheels}</dd><dt>Income: town ${d.income.base}, netted cats ${d.income.netted}, cellar ${d.income.cellar}</dt><dd>+${d.income.base + d.income.netted + d.income.cellar}</dd></dl>
-      ${ripe.length ? `<div><h3>Ripened overnight</h3><p>${ripe.join('<br>')}</p></div>` : ''}<div><h3>What Daisy learned</h3><p>You guard ${names[d.memory.route]} most${d.memory.trap ? `, and the ${CARDS[d.memory.trap].name} did the most work` : ''}.</p></div>`, buttons);
+      <ul class="medals">${medal(true, 'Great Wheel safe')}${medal(r.netted >= NIGHTS[night].goal, `${NIGHTS[night].goal} cats caught`)}${medal(r.haul < WHEEL_MEDAL, 'Great Wheel hardly moved')}</ul>
+      <dl><dt>Cats caught</dt><dd>${r.netted}</dd><dt>Helmets knocked off</dt><dd>${r.chased}</dd><dt>Great Wheel dragged</dt><dd>${pct(r.haul)}</dd><dt>Wheels stolen</dt><dd>${r.stolen}</dd><dt>Wheels won back</dt><dd>${r.recovered}</dd><dt>Wheels saved</dt><dd>${r.wheels}</dd><dt>Income: town ${d.income.base}, caught cats ${d.income.netted}, cellar ${d.income.cellar}</dt><dd>+${d.income.base + d.income.netted + d.income.cellar}</dd></dl>
+      ${ripe.length ? `<div><h3>Ripened overnight</h3><p>${ripe.join('<br>')}</p></div>` : ''}<div><h3>What Daisy learned</h3><p>You guard ${names[d.memory.route]} most${d.memory.trap ? `, and the ${CARDS[d.memory.trap].name} did the most work` : ''}.</p></div>${extra}`, buttons);
   }
   // Both nights side by side.
   summary(history, buttons) {
-    const rows = [['Cats netted', 'netted'], ['Cats sent running', 'chased'], ['Wheels stolen', 'stolen'], ['Wheels won back', 'recovered'], ['Wheels saved', 'saved'], ['Wheels earned', 'earned']];
+    const rows = [['Cats caught', 'netted'], ['Helmets knocked off', 'chased'], ['Great Wheel dragged', 'haul', pct], ['Wheels stolen', 'stolen'], ['Wheels won back', 'recovered'], ['Wheels saved', 'saved'], ['Wheels earned', 'earned']];
     this.panel(`<div class="head"><img src="assets/portraits/por_bella.png" alt="Bella"><div><h2>The Gate held</h2><p>The Great Wheel is safe. Daisy is still out there, but tonight Cheeseville sleeps.</p></div></div>
-      <table><tr><th></th>${history.map(n => `<th>${NIGHTS[n.night].title}</th>`).join('')}</tr>${rows.map(([t, k]) => `<tr><td>${t}</td>${history.map(n => `<td>${n[k]}</td>`).join('')}</tr>`).join('')}</table>`, buttons);
+      <table><tr><th></th>${history.map(n => `<th>${NIGHTS[n.night].title}</th>`).join('')}</tr>${rows.map(([t, k, as]) => `<tr><td>${t}</td>${history.map(n => `<td>${as ? as(n[k]) : n[k]}</td>`).join('')}</tr>`).join('')}</table>`, buttons);
   }
 }

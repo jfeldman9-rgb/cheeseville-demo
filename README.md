@@ -27,10 +27,18 @@ Then open http://localhost:8000/. All paths are relative, so it also works from 
 
 ## Rules worth knowing
 
-- Unspent wheels sit in the stores, where cats can steal them. The night is lost only if the Great Wheel leaves by the gate.
-- The court opens either Main Street or the dead-end cellar. "Now, Bella!" turns it, tips its riders down the open street and springs every primed trap with a cat near it.
+- Hold the Great Wheel until dawn: 150 s on Night One, 165 s on Night Two. The strip of sky across the top shows the moon crossing, cat eyes where each wave comes, and the time left. The night is lost only if the Great Wheel leaves by the gate.
+- Only a net keeps a cat. Beaten once, a cat loses its helmet, runs, and is back bareheaded 9 seconds later. Beaten again, it sits dizzy for 5 seconds (three stars, then two, then one) and gets up. No cat is ever harmed.
+- A dizzy cat weighs nothing: one knock, Bark, Roll or a flick from Indy sends it into a net within 8 m, and the Poms drag it to one.
+- Every second cat to reach the square goes for the Great Wheel, even with Bella beside it. The others steal unspent wheels from the stores. Each cat pulling adds speed, so every cat still on the streets counts.
+- Nets hold 5, 6 and 6 cats as they ripen and re-arm after 12, 10 and 8 seconds. A cat sitting on a net when it re-arms goes straight in. Each caught cat pays a wheel at dawn.
+- The streets hold 28 cats at once. The rest queue outside the gate, where their eyes show in the dark.
+- The court opens either Main Street or the dead-end cellar. Indy's chalk plan picks the cellar; choosing for yourself or erasing the chalk overrides him. An empty cellar fools three cats, then the rest climb the court wall. "Now, Bella!" turns it, tips its riders down the open street and springs every primed trap with a cat near it.
 - One Great Move per night. A squad left holding on the court rewinds it once.
-- There is one Gouda Gun. Placing it again moves it. A sprung net re-arms after 16 to 24 seconds.
+- Indy's Night Two sketch leaves the middle alley bare, so the player has a decision to make.
+- The view steps back when five cats crowd the court, and follows the cats when the court tips them. Nothing can hurt Bella unless she and the cat are both in the picture.
+- There is one Gouda Gun. Placing it again moves it.
+- Dawn gives up to three medals: the Great Wheel is safe, enough cats caught (24, then 40), and the Great Wheel dragged less than 15% of the way out.
 - A squad next to the Gouda Gun doubles its fire rate. Next to a damaged wall, it repairs it.
 - Cheese that survives a night ripens. Moving it makes it Fresh again. Ripe and Vintage cheese draws an extra cat.
 - On Night Two, Daisy sends more cats down the route you guarded least, and every third cat hops the floor trap you used most.
@@ -45,16 +53,18 @@ Then open http://localhost:8000/. All paths are relative, so it also works from 
 | `src/sim.js` | The night, fixed 60 Hz step, no rendering |
 | `src/characters.js` | One factory per character, and the GLB manifest |
 | `src/geom.js`, `src/actors.js`, `src/world.js` | Geometry helpers, instanced drawing and poses, the district |
+| `src/frame.js` | Where the night camera stands for each screen shape |
 | `src/view.js` | Camera, animation, effects |
+| `src/quality.js` | Lowers sharpness, then shadows, when frames are rough, and brings them back when they are smooth |
 | `src/ui.js`, `src/input.js`, `src/audio.js`, `src/perf.js`, `src/main.js` | Screens, controls, synthesized sound, frame timing, game flow |
 | `tests/` | Rule tests and scripted players |
 
 ## URL parameters
 
-- `?stats=1` shows a small overlay under the status block: FPS, average FPS, 1% low, frames over 33 ms, draw calls, triangles and JS heap (where the browser reports it). It is hidden otherwise.
+- `?stats=1` shows a small overlay: FPS, average FPS, 1% low, frames over 33 ms, draw calls, triangles, picture sharpness ("flat" means shadows are off) and JS heap where the browser reports it. Each night then ends with a short report and a button to copy it. Draw calls include the shadow pass.
 - `?skipintro=1` skips the title and starts a new game at the first evening. This replaces any saved evening.
 - `?debug` shows the same overlay, adds detailed timing to the pause menu and exposes the internal `window.__cv` object.
-- `?debug&stress` adds 20 cats at the start of the night. `&keep` stops the game turning shadows off when frames run slow.
+- `?debug&stress` adds 20 cats at the start of the night. `&keep` holds full picture quality however slow the frames are.
 
 ## Test hooks
 
@@ -62,7 +72,7 @@ Then open http://localhost:8000/. All paths are relative, so it also works from 
 
 | Hook | What it does |
 |---|---|
-| `state()` | `{phase, paused, night, wheels, greatWheelSafe, catsAlive, catsCaptured, bellaWinded, courtPosition, placed, result}` |
+| `state()` | `{phase, paused, night, wheels, greatWheelSafe, catsAlive, catsCaptured, bellaWinded, courtPosition, placed, result, dawnIn, helmetsOff}` |
 | `start()` | New game, first evening |
 | `place(type, spotId)`, `setCourt(pos)` | Evening only. Valid ids are in `__slice.types` and `__slice.spots`; `pos` is `'A'` (Main Street) or `'B'` (cellar) |
 | `ready()` | Build the chalk plan and let Daisy answer |
@@ -77,13 +87,13 @@ Then open http://localhost:8000/. All paths are relative, so it also works from 
 - `phase` is `title`, `plan`, `reply`, `fix`, `drop`, `night`, `dawn`, `lost` or `end`.
 - `bellaWinded` runs from 0 to 1; at 1 she is curled up.
 - `placed` holds `{spot, type, age, spent}`; `age` is 0 Fresh, 1 Ripe, 2 Vintage.
-- `result` is `null`, `'won'` or `'lost'`.
+- `result` is `null`, `'won'` or `'lost'`. `dawnIn` is seconds until sunrise, or `null` outside the night.
 - Waves use a fixed seed, so each night is the same every time.
 
 ## Swapping in Game Art's models
 
-`src/characters.js` has one factory per character and an `ASSET_MANIFEST` of GLB names, all `null` for now. The TODO in `createCharacter()` marks where loaded parts go; the notes at the top of the file list the part names and attributes a model needs. Nothing is fetched.
+`src/characters.js` has one factory per character and an `ASSET_MANIFEST` of GLB names, all `null` for now. The TODO in `createCharacter()` marks where loaded parts go; the notes at the top of the file list the part names and attributes a model needs. Cats need their helmet as a separate `hat` part, because it comes off. Nothing is fetched.
 
 ## Test
 
-    node --test tests/sim.test.mjs
+    node --test tests/*.mjs

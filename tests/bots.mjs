@@ -46,8 +46,8 @@ export function play(g, bot, { seed = 7, chalk = true, watch } = {}) {
   g = P.copy(g);
   if (chalk) P.buildChalk(g);
   const reply = P.daisyReply(g);
-  const s = new Sim({ items: g.items, court: g.court, post: g.post, wheels: g.wheels, waves: P.waves(g, reply), memory: g.memory, seed });
+  const s = new Sim({ items: g.items, court: g.court, post: g.post, wheels: g.wheels, waves: P.waves(g, reply), memory: g.memory, seed, dawn: P.dawnOf(g) });
   let peak = 0;
-  while (!s.outcome && s.time < 600) { s.step(BOTS[bot](s)); if (watch) watch(s); peak = Math.max(peak, s.cats.length); }
+  while (!s.outcome && s.time < 600) { s.step(BOTS[bot](s)); s.events.length = watch ? s.events.length : 0; if (watch) watch(s); peak = Math.max(peak, s.cats.length); }
   return { sim: s, plan: g, result: s.result(), peak };
 }

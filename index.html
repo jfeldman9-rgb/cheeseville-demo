@@ -38,7 +38,7 @@ window.__slice = { errors: [] };
     <header><h2 id="planTitle"></h2><p class="purse" id="purse"></p></header>
     <div class="scroll">
       <div class="cards" id="cards"></div>
-      <div class="opt"><h3>Court opens to</h3><div class="seg" id="court"><button data-v="main">Main Street</button><button data-v="cellar">Cellar</button></div></div>
+      <div class="opt"><h3>Court opens to</h3><div class="seg" id="court"><button data-v="main">Main Street<small></small></button><button data-v="cellar">Cellar<small></small></button></div></div>
       <div class="opt"><h3>Pom squad</h3><div class="seg" id="posts"></div></div>
       <p id="belief" hidden></p>
     </div>
@@ -51,11 +51,15 @@ window.__slice = { errors: [] };
   </section>
 
   <div id="hud" hidden>
+    <div id="sky" role="img"><div id="track"></div><b id="dawnIn"></b></div>
+    <div id="pops" aria-hidden="true"></div>
     <div class="status"><img src="assets/portraits/por_bella.png" alt="Bella"><div><div class="winded"><div id="winded" role="img"></div><small>Winded</small></div><p><b id="wheels"></b> <span id="nightInfo"></span></p><p id="waveInfo"></p></div></div>
     <div id="haul" hidden><p>The Great Wheel is being stolen</p><i><b></b></i></div>
-    <div id="call" role="status" hidden><img src="assets/portraits/por_tommy.png" alt="Sir Tommy"><p></p><i id="callDir"><svg viewBox="0 0 24 24"><path d="M3 9h9V4l9 8-9 8v-5H3z"/></svg></i></div>
+    <div id="talk">
+      <div id="hint" role="status" hidden><img src="assets/portraits/por_indy.png" alt="Indy"><p></p></div>
+      <div id="call" role="status" hidden><img src="assets/portraits/por_tommy.png" alt="Sir Tommy"><p></p><i id="callDir"><svg viewBox="0 0 24 24"><path d="M3 9h9V4l9 8-9 8v-5H3z"/></svg></i></div>
+    </div>
     <div class="corner"><button id="mini" aria-label="Town map"><canvas width="132" height="150"></canvas></button><div><button id="pause" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button><button class="mute" aria-label="Sound"></button></div></div>
-    <p id="hint" hidden></p>
     <div id="pad">
       <button id="bNow"><img src="assets/portraits/por_indy.png" alt=""><span>Tap twice</span></button>
       <button id="bSquad"><img src="assets/portraits/por_pom_guard.png" alt=""><span></span></button>

@@ -1,6 +1,6 @@
 // The Gate district, the traps and the lights. All geometry is built in code.
 import * as T from 'three';
-import { Builder, G, toon, glow, outline } from './geom.js';
+import { Builder, G, toon, glow, outline, seams, SEAM } from './geom.js';
 import { createCharacter } from './characters.js';
 import { STORES, HOME, ARC_HALF, ARC_R } from './config.js';
 
@@ -60,6 +60,8 @@ export class World {
   }
   setMood(name, k) {
     const m = {
+      // Deep night slides into midnight, then first light leaks in for the last stretch before the sun.
+      midnight: [0x01134e, 0x6d80f2, 0x2f388c, 1.25, 0x93a9ff, 1.45, 0.75], first: [0x4a46a8, 0xd9b8e8, 0x8a5f98, 1.75, 0xffd2b0, 1.25, 1.1],
       dusk: [0x6e3d9d, 0xffd9ee, 0xa06a98, 2.0, 0xffc9d8, 1.3, 1.3], night: [0x0a157d, 0x98a0f5, 0x5f4290, 1.45, 0xaebcff, 1.35, 0.6], dawn: [0xa698e0, 0xfff0e6, 0xc79ab8, 2.3, 0xfff0c8, 1.8, 1.0],
     }[name];
     const c = new T.Color();
@@ -67,17 +69,24 @@ export class World {
     this.hemi.color.lerp(c.set(m[1]), k); this.hemi.groundColor.lerp(c.set(m[2]), k); this.hemi.intensity += (m[3] - this.hemi.intensity) * k;
     this.moon.color.lerp(c.set(m[4]), k); this.moon.intensity += (m[5] - this.moon.intensity) * k; this.warm.intensity += (m[6] - this.warm.intensity) * k;
   }
+  // The moon crosses the sky over the night, so the shadows turn like a sundial. f runs from 0 at nightfall to 1 at dawn.
+  setMoon(f) { this.moon.position.set(20 - 38 * f, 34, 7 + 3 * Math.sin(f * PI)); }
+  // Gold seam light. way: 'main' or 'cellar'. blaze: 0 to 1 while the town turns.
+  runSeams(dt, way, glowTo, blaze, map) {
+    const k = Math.min(1, dt * 4); SEAM.sFlow.value = (SEAM.sFlow.value + dt * (blaze ? 7 : 4)) % 420;
+    SEAM.sWay.value += ((way === 'cellar' ? 1 : 0) - SEAM.sWay.value) * k; SEAM.sGlow.value += (glowTo - SEAM.sGlow.value) * k; SEAM.sBlaze.value += (blaze - SEAM.sBlaze.value) * Math.min(1, dt * 6); SEAM.sMap.value = map;
+  }
   ground() {
     const tex = cobbles(); tex.repeat.set(9, 11); this.textures.push(tex);
     const plane = (w, d, x, y, z, mat) => { const m = new T.Mesh(new T.PlaneGeometry(w, d).rotateX(-PI / 2), mat); m.position.set(x, y, z); m.receiveShadow = true; this.scene.add(m); return m; };
     const toonTex = o => new T.MeshToonMaterial({ gradientMap: this.solid.gradientMap, ...o });
-    plane(36, 41, 0, 0, 1.6, toonTex({ map: tex }));
+    plane(36, 41, 0, 0, 1.6, seams(toonTex({ map: tex })));
     plane(700, 420, 0, -0.06, -60, toonTex({ color: 0x4f7a78 }));
     const b = new Builder();
     b.add(G.box, 0xa98bb0, 0, -0.02, -34, 5.4, 0.08, 34);
     b.add(G.box, 0x8a5a48, 11.6, 0.02, 0, 12.4, 0.05, 5.8);          // the cellar's plank floor
     for (let i = 0; i < 10; i++) b.add(G.box, 0x6d4238, 5.9 + i * 1.25, 0.05, 0, 0.06, 0.02, 5.8);
-    this.mesh(b, this.solid, false);
+    this.mesh(b, seams(toon()), false).receiveShadow = true;
   }
   house(x0, x1, z0, z1, h, i) {
     const b = new Builder(), l = new Builder(), w = x1 - x0, d = z1 - z0, x = (x0 + x1) / 2, z = (z0 + z1) / 2;
@@ -158,8 +167,14 @@ export class World {
     const sg = new T.BufferGeometry(); sg.setAttribute('position', new T.Float32BufferAttribute(st, 3)); this.stars = new T.Points(sg, new T.PointsMaterial({ color: 0xfff6dd, size: 2, sizeAttenuation: false, fog: false })); this.scene.add(this.stars);
     // Cat-face banners face the invaders' road, cheese banners face the town.
     const cat = banner('cat'), cheese = banner('cheese'); this.textures.push(cat, cheese);
-    const flag = (t, x, y, z, ry, k = 1) => { const m = new T.Mesh(new T.PlaneGeometry(1.2 * k, 2.4 * k), new T.MeshBasicMaterial({ map: t, transparent: true, side: T.DoubleSide })); m.position.set(x, y, z); m.rotation.y = ry; this.scene.add(m); };
-    for (const s of [-1, 1]) { flag(cheese, s * 8, 2.4, -17.45, 0); flag(cheese, s * 11.5, 2.4, -17.45, 0); flag(cat, s * 3.6, 2.2, -23, 0, 1.1); flag(cat, s * 3.6, 2.2, -28, 0, 1.1); }
+    // One mesh per design, however many hang.
+    const flags = (t, k, spots) => {
+      const pos = [], uv = [], w = 0.6 * k, h = 1.2 * k;
+      for (const [x, y, z] of spots) for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) { pos.push(x + a * w, y + b * h, z); uv.push((a + 1) / 2, (b + 1) / 2); }
+      const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2));
+      this.scene.add(new T.Mesh(g, new T.MeshBasicMaterial({ map: t, transparent: true, side: T.DoubleSide })));
+    };
+    flags(cheese, 1, [-11.5, -8, 8, 11.5].map(x => [x, 2.4, -17.45])); flags(cat, 1.1, [[-3.6, 2.2, -28], [3.6, 2.2, -28], [-3.6, 2.2, -23], [3.6, 2.2, -23]]);
   }
   buildCourt() {
     const g = this.court = new T.Group(); this.scene.add(g);
@@ -171,12 +186,7 @@ export class World {
     b.add(G.cyl, 0x7a4a9a, 0, 0.16, 0, 0.35, 0.08, 0.35);
     // the curved wall that swings between the cellar and Main Street (at angle 0 it covers the cellar)
     for (let i = 0; i <= 12; i++) { const a = -ARC_HALF + i * ARC_HALF / 6; const x = Math.cos(a) * ARC_R, z = Math.sin(a) * ARC_R; b.add(G.box, i % 2 ? STONE : STONE2, x, 0.75, z, 0.7, 1.5, 0.68, 0, -a); b.add(G.box, i % 2 ? GOLD : 0xe98a1c, x, 1.55, z, 0.8, 0.2, 0.7, 0, -a); }
-    this.mesh(b, this.solid, true, g);
-    // Painted road sign: gold in from the gate, an arrow toward whichever way out is open.
-    const paint = this.paint = glow({ transparent: true }), way = new Builder(), sign = new Builder();
-    way.add(G.box, 0xfdd358, 0, 0.15, -3.5, 0.55, 0.03, 4.6); this.courtWay = this.mesh(way, paint, false);
-    sign.add(G.box, 0xfdd358, 0, 0.16, 2, 0.55, 0.03, 2.2); sign.add(G.cone, 0xfdd358, 0, 0.16, 4, 1.15, 2, 0.03, PI / 2);
-    this.courtSign = this.mesh(sign, paint, false);
+    const floor = this.mesh(b, seams(toon(), true), true, g); floor.castShadow = floor.receiveShadow = true;
     // the fixed curb around the turning floor, open at the three exits
     const rim = new Builder();
     for (let i = 0; i < 64; i++) { const a = i / 64 * PI * 2, d = t => Math.abs(Math.atan2(Math.sin(a - t), Math.cos(a - t))); if (d(-PI / 2) < 0.52 || d(0) < 0.47 || d(PI / 2) < 0.54) continue; rim.add(G.box, i % 2 ? STONE : STONE2, Math.cos(a) * 6.75, 0.4, Math.sin(a) * 6.75, 0.6, 0.85, 0.72, 0, -a); if (i % 4 === 0) rim.add(G.cyl, GOLD, Math.cos(a) * 6.75, 0.9, Math.sin(a) * 6.75, 0.2, 0.16, 0.2); }

@@ -43,6 +43,11 @@ export class Audio {
       case 'shot': this.tone(140, 45, 0.25, { ...o, v: 0.4 }); this.hiss(0.15, 500, 0.22, o); break;
       case 'net': for (let i = 0; i < 4; i++) this.tone(300 + i * 160, 900 + i * 160, 0.12, { ...o, at: i * 0.04, v: 0.14 }); break;
       case 'rearm': case 'creak': this.tone(300, 420, 0.25, { ...o, type: 'sawtooth', v: 0.05 }); break;
+      case 'helmet': this.tone(1250, 900, 0.16, { ...o, type: 'square', v: 0.05 }); this.tone(1730, 1500, 0.3, { ...o, v: 0.09 }); this.tone(980, 860, 0.22, { ...o, v: 0.08, at: 0.24 }); this.tone(980, 900, 0.14, { ...o, v: 0.05, at: 0.42 }); break;       // clang, then it bounces
+      case 'dazed': for (let i = 0; i < 4; i++) this.tone(1500 + (i % 2) * 380, 1750 + (i % 2) * 380, 0.09, { ...o, type: 'sine', v: 0.1, at: i * 0.13 }); break;       // little birds
+      case 'getup': this.tone(330, 560, 0.18, { ...o, type: 'sawtooth', v: 0.05 }); break;
+      case 'firstlight': for (let i = 0; i < 7; i++) this.tone(2100 + (i * 373) % 500, 2600 + (i * 291) % 600, 0.07, { type: 'sine', v: 0.06, at: i * 0.19 + (i > 3 ? 0.35 : 0), pan: i % 2 ? 0.5 : -0.5 }); break;
+      case 'sunrise': ['D4', 'Fs4', 'A4', 'D5'].forEach((n, i) => this.tone(N[n], N[n], 1.6 - i * 0.2, { at: i * 0.12, v: 0.17 })); this.tone(N.D3, N.D3, 2, { type: 'sine', v: 0.25 }); break;
       case 'fall': this.tone(700, 120, 0.4, { ...o, v: 0.16 }); break;
       case 'pop': this.tone(200, 700, 0.12, { ...o, v: 0.16 }); break;
       case 'spawn': case 'scram': { // each cat type has its own voice

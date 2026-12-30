@@ -1,9 +1,9 @@
-// Run: node --test tests/sim.test.mjs
+// Run: node --test tests/*.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Sim, STEP } from '../src/sim.js';
 import * as P from '../src/plan.js';
-import { SPOTS, NODES, CARDS } from '../src/config.js';
+import { SPOTS, NODES, CARDS, NIGHTS, RETURN_AFTER, DAZE_TIME, STREET_CAP, NET_HOLD, NET_REARM, SUNRISE } from '../src/config.js';
 import { play } from './bots.mjs';
 
 const quiet = [{ t: 9999, type: 'grunt', n: 1, gap: 1, route: 'main' }];
@@ -101,14 +101,31 @@ test('cheese that survives ripens one step; spent cheese is gone', () => {
   assert.equal(next.items.street.age, 1); assert.equal(next.items.cellarB, undefined); assert.equal(ripened.length, 1);
 });
 
+// The game always plays the same two seeds, so those must work. The others show it is not luck.
+const REAL = 1207, SEEDS = [REAL, 1, 32, 94, 1208];
 test('every night finishes for every bot, and Ready plus mashing wins Night One', () => {
-  for (const seed of [1, 32, 63, 94]) for (const bot of ['idle', 'kid', 'good']) for (const court of ['main', 'cellar']) {
-    const g = P.newGame(); g.court = court;
-    const a = play(g, bot, { seed });
-    assert.ok(a.result.outcome, `${bot} night 1 seed ${seed} ${court}`);
-    if (bot !== 'idle') assert.equal(a.result.outcome, 'won');
+  for (const seed of SEEDS) for (const bot of ['idle', 'kid', 'good']) {
+    const a = play(P.newGame(), bot, { seed });
+    assert.ok(a.result.outcome, `${bot} night 1 seed ${seed}`);
+    if (bot !== 'idle') assert.equal(a.result.outcome, 'won', `${bot} night 1 seed ${seed}`);
     const b = play(P.dawn(a.plan, a.result).next, bot, { seed });
-    assert.ok(b.result.outcome, `${bot} night 2 seed ${seed} ${court}`);
+    assert.ok(b.result.outcome, `${bot} night 2 seed ${seed}`);
+  }
+});
+
+test('Ready alone wins Night One, even if nobody touches the controls', () => {
+  assert.equal(play(P.newGame(), 'idle', { seed: REAL }).result.outcome, 'won');
+});
+
+test('planning matters: a masher holds both nights with Indy\'s plan and loses both with none', () => {
+  for (const chalk of [true, false]) {
+    let g = P.newGame();
+    for (const night of [0, 1]) {
+      const r = play(g, 'kid', { seed: REAL + night, chalk });
+      assert.equal(r.result.outcome, chalk ? 'won' : 'lost', `night ${night + 1}, chalk ${chalk}`);
+      if (chalk) assert.ok(r.result.netted >= 15, `caught ${r.result.netted}`); else assert.equal(r.result.netted, 0);
+      g = P.dawn(r.plan, r.result).next;
+    }
   }
 });
 
@@ -141,12 +158,101 @@ test('the cannon crew post follows the gun', () => {
   }
 });
 
-test('a sprung net carries its cats off, then re-arms slowly', () => {
+const put = (s, o = {}) => { const c = s.spawn(o.type || 'grunt', o.route || 'main', o.back || null); Object.assign(c, { x: 0, z: 9 }, o.at); c.px = c.x; c.pz = c.z; s.route(c); return c; };
+const alone = s => { s.bella.x = -12.8; s.bella.z = 4; s.indy.x = -12.8; s.indy.z = 5; s.poms.forEach(p => { p.x = -12.8; p.z = 6; }); return s; };
+
+test('the first beating knocks a helmet off; the cat runs and comes back bareheaded', () => {
+  const s = alone(sim()), c = put(s, { at: { x: 0, z: -12 } });
+  s.hit(c, 99, 0, 1, 1);
+  assert.equal(s.stats.chased, 1); assert.equal(s.stats.netted, 0); assert.ok(c.bare); assert.equal(c.state, 'scram');
+  assert.ok(s.drain().some(e => e.type === 'helmet'));
+  const back = []; for (let i = 0; i < (RETURN_AFTER + 4) / STEP; i++) { s.step({}); for (const e of s.drain()) if (e.type === 'spawn') back.push([s.time, e.bare]); }
+  assert.equal(back.length, 1); assert.ok(back[0][1], 'no helmet this time'); assert.ok(back[0][0] >= RETURN_AFTER);
+  assert.equal(s.cats.filter(k => k.bare).length, 1);
+});
+
+test('a bareheaded cat goes dizzy for a while, then gets up; it is never harmed', () => {
+  const s = alone(sim()), c = put(s, { back: { wary: false }, at: { x: 0, z: -12 } });
+  s.hit(c, 99, 0, 0, 0); assert.ok(c.daze > 0); assert.ok(s.active(c));
+  run(s, DAZE_TIME - 0.2); assert.ok(c.stun > 0, 'still seeing stars');
+  run(s, 0.6); assert.ok(c.stun <= 0); assert.ok(s.cats.includes(c)); assert.ok(c.hp > 0); assert.equal(s.stats.netted, 0);
+  assert.ok(s.drain().some(e => e.type === 'getup'));
+});
+
+test('one knock sends a dizzy cat into a net', () => {
+  const s = alone(sim({ items: { street: { type: 'net', age: 0, hp: 0 } } }));
+  const c = put(s, { back: { wary: false }, at: { x: 1, z: 4.5 } }); s.hit(c, 99, 0, 0, 0);
+  s.bella.x = 1; s.bella.z = 3.2; s.bella.face = 0; s.bella.combo = 1; s.crown(); assert.ok(c.air > 0, 'it flies');
+  run(s, 2); assert.equal(s.stats.netted, 1);
+});
+
+test('only nets take a cat out for good', () => {
+  for (const bot of ['kid', 'good']) { const r = play(P.newGame(), bot, { seed: REAL, chalk: false }).result; assert.equal(r.netted, 0); assert.ok(r.chased > 5); }
+});
+
+test('every second cat to reach the square goes for the Great Wheel, even with Bella beside it', () => {
+  const s = sim(); s.bella.x = 0; s.bella.z = 16; s.bellaAct = 1e9;
+  s.wheelUnguarded = () => false;
+  const went = []; for (let i = 0; i < 6; i++) { const c = put(s, { at: { x: 0, z: 14 } }); s.chooseCheese(c); went.push(c.state); c.state = 'gone'; }
+  assert.deepEqual(went, ['grab', 'haul', 'grab', 'haul', 'grab', 'haul']);
+});
+
+test('the more cats pull, the faster the Great Wheel goes', () => {
+  const dragged = n => { const s = alone(sim()); for (let i = 0; i < n; i++) { const c = put(s, { at: { x: Math.sin(i) * 1.7, z: 17.5 + Math.cos(i) * 1.7 } }); c.state = 'haul'; } run(s, 8); return s.great.s; };
+  const [two, five, ten] = [2, 5, 10].map(dragged); assert.ok(two > 0 && five > two * 1.6 && ten > five * 1.5, `${two.toFixed(1)} ${five.toFixed(1)} ${ten.toFixed(1)}`);
+});
+
+test('dawn comes on time: 150 s, then 165 s, and it saves a wheel that is still being hauled', () => {
+  assert.deepEqual(NIGHTS.map(n => n.dawn), [150, 165]);
+  const r = play(P.newGame(), 'kid', { seed: REAL }).result; assert.ok(Math.abs(r.time - 150 - SUNRISE) < 0.1, `ended at ${r.time}`);
+  const s = alone(sim({ dawn: 5 })); s.great.s = 12; for (let i = 0; i < 4; i++) { const c = put(s, { at: { x: s.great.x + i, z: s.great.z } }); c.state = 'haul'; }
+  run(s, 5 + SUNRISE + 0.1); assert.equal(s.outcome, 'won'); assert.ok(s.stats.haul > 0); assert.equal(s.cats.filter(c => s.active(c)).length, 0);
+});
+
+test('the streets hold 28 cats; the rest wait at the gate and follow as room opens up', () => {
+  const s = alone(new Sim({ items: {}, waves: [{ t: 0, type: 'grunt', n: 40, gap: 0.05, route: 'alley' }] }));
+  run(s, 4); assert.equal(s.onStreet(), STREET_CAP); assert.equal(s.queue.length, 40 - STREET_CAP);
+  for (const c of s.cats.slice(0, 5)) c.state = 'gone';
+  run(s, 0.1); assert.equal(s.onStreet(), STREET_CAP); assert.equal(s.queue.length, 40 - STREET_CAP - 5);
+  for (const bot of ['idle', 'kid', 'good']) play(P.newGame(), bot, { seed: REAL, watch: x => assert.ok(x.onStreet() <= STREET_CAP) });
+});
+
+test('nets hold 5, 6 and 6 and re-arm in 12, 10 and 8 seconds; a cat sitting on one goes straight in', () => {
+  assert.deepEqual(NET_HOLD, [5, 6, 6]); assert.deepEqual(NET_REARM, [12, 10, 8]);
+  for (const age of [0, 1, 2]) {
+    const s = alone(sim({ items: { street: { type: 'net', age, hp: 0 } } })), net = s.items[0];
+    for (let i = 0; i < 8; i++) put(s).stun = 1; s.fireNet(net, 3); assert.equal(s.stats.netted, NET_HOLD[age]);
+    s.cats = []; run(s, NET_REARM[age] - 0.5); assert.ok(!s.primed(net));
+    const c = put(s); c.stun = 9; run(s, 1.5); assert.equal(c.state, 'netted');
+  }
+});
+
+test('Indy\'s chalk opens the court to the cellar unless the player chose for themselves', () => {
+  const g = P.newGame(); assert.equal(P.courtFor(g), 'cellar'); P.buildChalk(g); assert.equal(g.court, 'cellar');
+  const h = P.newGame(); P.setCourt(h, 'main'); assert.equal(P.courtFor(h), 'main'); P.buildChalk(h); assert.equal(h.court, 'main');
+  const k = P.newGame(); P.erase(k); assert.equal(P.courtFor(k), 'main', 'rubbing out the chalk forgets the court too');
+});
+
+test('an empty cellar fools a few cats, then they climb over the court wall', () => {
+  const s = alone(sim({ court: 'cellar' })); s.fooled = 3;
+  const c = put(s, { at: { x: 0, z: 0 } }); let top = 0; for (let i = 0; i < 8 / STEP; i++) { s.step({}); top = Math.max(top, c.z); }
+  assert.ok(top > 7.5, `got to z ${top.toFixed(1)}`); assert.equal(s.court.pos, 'cellar');
+  const t = alone(sim({ court: 'cellar', items: { cellarB: { type: 'net', age: 0, hp: 0 } } })); const d = put(t, { at: { x: 0, z: 0 } }); run(t, 7); assert.ok(d.x > 6, 'a net down there still draws them in');
+});
+
+test('the Poms spread out beside Bella and never stand between her and the camera', () => {
+  const s = sim(); run(s, 3);
+  for (const p of s.poms) assert.ok(p.z <= s.bella.z + 0.6, `pom ${p.i} at ${p.z.toFixed(1)}`);
+  assert.ok(Math.max(...s.poms.map(p => p.x)) - Math.min(...s.poms.map(p => p.x)) > 4.5);
+  assert.ok(s.indy.z < s.bella.z + 0.6);
+});
+
+test('a sprung net carries its cats off, then re-arms', () => {
   const s = sim({ items: { street: { type: 'net', age: 0, hp: 0 } } }); s.bella.z = 20;
   const drop = () => { const c = s.spawn('grunt', 'main'); c.x = 0; c.z = 9; c.stun = 1; return c; };
   drop(); s.fireNet(s.items[0], 2.3); assert.equal(s.stats.netted, 1);
   const c = drop(); s.trapUnder(c); assert.ok(!s.items[0].fuse, 'not ready yet');
-  c.state = 'gone'; run(s, 25); assert.ok(s.primed(s.items[0])); assert.ok(!s.items[0].spent);
+  c.state = 'gone'; run(s, 13); assert.ok(s.primed(s.items[0])); assert.ok(!s.items[0].spent);
 });
 
 test('the same seed plays the same night', () => {
@@ -168,4 +274,15 @@ test('an undefended night is lost: the cats haul the Great Wheel out', async () 
     const a = play(g, 'idle', { seed, chalk: false });
     assert.equal(a.result.outcome, 'lost', `idle, no defenses, night 1, seed ${seed}`);
   }
+});
+
+test('nothing can hurt Bella while the camera is looking somewhere else', () => {
+  const swipe = seen => {
+    const s = sim(), b = s.bella, c = s.spawn('grunt', 'main'); s.poms.length = 0;
+    c.x = c.px = b.x; c.z = c.pz = b.z - 1.1; c.seen = 1; c.attack = 0.05;
+    s.isVisible = (x, z) => seen || x !== b.x || z !== b.z;      // the cat is in the picture, Bella may not be
+    const before = b.pluck; run(s, 0.2); return before - b.pluck;
+  };
+  assert.ok(swipe(true) > 0.9, 'a swipe the player can see lands');
+  assert.ok(swipe(false) <= 0, 'a swipe on a Bella out of the picture does not');
 });

@@ -53,14 +53,14 @@ export const SPOTS = [
 export const SPOT = Object.fromEntries(SPOTS.map(s => [s.id, s]));
 
 export const CARDS = {
-  net: { name: 'Cheese-string net', cost: 3, kind: 'floor', blurb: 'Holds 3 cats, then re-arms slowly. Netted cats pay a wheel each at dawn.' },
+  net: { name: 'Cheese-string net', cost: 3, kind: 'floor', blurb: 'Only a net keeps a cat. Holds 5, re-arms in 12 seconds, and each cat pays a wheel at dawn.' },
   wall: { name: 'Cheddar wall', cost: 4, kind: 'floor', blurb: 'Blocks the way. Cats have to chew through.' },
-  swiss: { name: 'Swiss floor', cost: 5, kind: 'floor', blurb: 'Cats fall in and pop out dazed. Works all night.' },
+  swiss: { name: 'Swiss floor', cost: 5, kind: 'floor', blurb: 'Cats fall in and pop out dizzy. Works all night.' },
   gouda: { name: 'Gouda Gun', cost: 7, kind: 'cannon', only: true, blurb: 'The town has one. Bowls wheels through groups. Bark to pick its target.' },
 };
 export const AGES = ['Fresh', 'Ripe', 'Vintage'];
-export const NET_HOLD = [3, 4, 4];
-export const NET_REARM = [24, 20, 16];   // seconds until a sprung net is ready again
+export const NET_HOLD = [5, 6, 6];
+export const NET_REARM = [12, 10, 8];    // seconds until a sprung net is ready again
 export const WALL_HP = [55, 85, 130];
 
 export const POSTS = [
@@ -82,13 +82,27 @@ export const CATS = {
   chonk: { name: 'Big Chonk', hp: 20, speed: 1.4, r: 0.95, weight: 3, pull: 3 },
 };
 
+// Catching, not shooing. Beaten once, a cat loses its helmet, runs, and comes back bareheaded.
+// Beaten again, it sits dizzy and then gets up. Only a net takes it out for good.
+export const RETURN_AFTER = 9;       // seconds a cat without its helmet stays away
+export const DAZE_TIME = 5;          // seconds a dizzy cat sits before it gets up
+export const WHEEL_EVERY = 2;        // every second cat to reach the square goes straight for the Great Wheel
+export const STREET_CAP = 28;        // cats on the streets at once; the rest queue outside the gate
+export const HAUL_EACH = 0.14;       // metres a second each cat adds to a stolen Great Wheel, so every cat left on the streets counts
+export const HAUL_MOST = 1.7;
+export const LAST_LIGHT = 20;        // the sky starts to glow this many seconds before dawn
+export const SUNRISE = 2.6;          // how long the cats take to bolt once the sun is up
+
+export const WHEEL_MEDAL = 0.15;
 export const START_WHEELS = 20;
 export const DAWN_INCOME = 8;
 
+// `dawn` is when the sun comes up, in seconds. Hold the Great Wheel until then and the night is won.
+// `goal` is how many cats to catch for the second medal. `WHEEL_MEDAL` is how little the Great Wheel may move for the third.
 // Groups: wave = number shown to the player, t = seconds, gap = seconds between cats. `flex` groups follow Daisy's beliefs.
 export const NIGHTS = [
   {
-    title: 'Night One', waves: [
+    title: 'Night One', dawn: 150, goal: 24, waves: [
       { wave: 1, t: 3, type: 'grunt', n: 2, gap: 1.2, route: 'main' },
       { wave: 1, t: 15, type: 'grunt', n: 4, gap: 0.9, route: 'main' },
       { wave: 2, t: 28, type: 'grunt', n: 3, gap: 0.9, route: 'alley' },
@@ -101,7 +115,7 @@ export const NIGHTS = [
     ],
   },
   {
-    title: 'Night Two', waves: [
+    title: 'Night Two', dawn: 165, goal: 40, waves: [
       { wave: 1, t: 3, type: 'grunt', n: 4, gap: 1, route: 'main' },
       { wave: 1, t: 15, type: 'grunt', n: 5, gap: 0.7, route: 'alley', flex: true },
       { wave: 1, t: 26, type: 'zoomie', n: 3, gap: 1, route: 'main' },

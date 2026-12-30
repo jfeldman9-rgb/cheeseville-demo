@@ -3,10 +3,11 @@ import { CARDS, SPOT, SPOTS, NIGHTS, START_WHEELS, DAWN_INCOME, WALL_HP } from '
 
 const copy = v => JSON.parse(JSON.stringify(v));
 
-// Indy's chalk sketch for each night, in the order he would build it.
+// Indy's chalk sketch for each night, in the order he would build it. He turns the court toward his cellar nets.
+// On Night Two he leaves the middle alley to the player: with a net there as well, the plan wins without anyone playing.
 const CHALK = [
-  [['net', 'cellarB'], ['gouda', 'gunYard'], ['net', 'street']],
-  [['net', 'cellarB'], ['net', 'street'], ['swiss', 'throat'], ['gouda', 'gunWest'], ['net', 'alleyS'], ['net', 'cellarA']],
+  { court: 'cellar', build: [['net', 'cellarB'], ['gouda', 'gunYard'], ['net', 'street'], ['net', 'alleyS']] },
+  { court: 'cellar', build: [['net', 'cellarB'], ['net', 'alleyS'], ['net', 'street'], ['swiss', 'throat'], ['gouda', 'gunWest'], ['net', 'cellarA']] },
 ];
 
 // Indy always leaves some cheese in the stores, so thieves have something else to chase.
@@ -17,7 +18,7 @@ export function newGame() {
     version: 1, night: 0, wheels: START_WHEELS, court: 'main', post: 'bella',
     // The one Vintage wall that survived the Great Cheese War.
     items: { alleyN: { type: 'wall', age: 2, hp: WALL_HP[2] } },
-    chalk: {}, memory: null, history: [], finished: false,
+    chalk: {}, chalkCourt: null, memory: null, history: [], finished: false,
   };
   sketch(g);
   return g;
@@ -27,12 +28,19 @@ export function newGame() {
 export const gunSpot = g => Object.keys(g.items).find(s => CARDS[g.items[s].type].only) || null;
 
 export function sketch(g) {
-  g.chalk = {};
-  for (const [type, spot] of CHALK[g.night] || []) if (!g.items[spot] && !(CARDS[type].only && gunSpot(g))) g.chalk[spot] = type;
+  const plan = CHALK[g.night];
+  g.chalk = {}; g.chalkCourt = plan ? plan.court : null; g.courtSet = false;
+  for (const [type, spot] of plan ? plan.build : []) if (!g.items[spot] && !(CARDS[type].only && gunSpot(g))) g.chalk[spot] = type;
 }
+// Rubbing out the chalk also forgets which way Indy wanted the court.
+export function erase(g) { g.chalk = {}; g.chalkCourt = null; }
+// Where the court will open tonight: the player's own choice first, then Indy's chalk.
+export const courtFor = g => g.courtSet ? g.court : g.chalkCourt || g.court;
+export function setCourt(g, v) { g.court = v; g.courtSet = true; }
 // Evenings saved before the one-gun rule may hold two: keep the first, refund the rest.
 export function repair(g) {
   g.history ||= [];
+  if (g.chalkCourt === undefined) g.chalkCourt = Object.keys(g.chalk || {}).length ? CHALK[g.night]?.court || null : null;
   const keep = gunSpot(g);
   for (const s of Object.keys(g.items)) if (CARDS[g.items[s].type].only && s !== keep) sell(g, s);
   return g;
@@ -87,7 +95,8 @@ export function move(g, from, to) {
 }
 export function buildChalk(g) {
   for (const [spot, type] of Object.entries(affordableChalk(g))) place(g, type, spot);
-  g.chalk = {};
+  g.court = courtFor(g);
+  erase(g);
 }
 
 export function defence(items) {
@@ -119,6 +128,7 @@ export function waves(g, reply) {
   if (reply) list.push(reply.wave);
   return list.sort((a, b) => a.t - b.t);
 }
+export const dawnOf = g => NIGHTS[g.night].dawn;
 export function routeCounts(list) {
   const c = { main: 0, alley: 0 };
   for (const w of list) c[w.route] += w.n;
@@ -142,7 +152,7 @@ export function daisyReply(g) {
 
 // Dawn: pay income and age what survived. `result` comes from Sim.result().
 export function dawn(g, result) {
-  const income = { base: DAWN_INCOME, netted: result.netted, cellar: Math.floor(result.wheels / 5) };
+  const income = { base: DAWN_INCOME, netted: result.netted, cellar: Math.floor(result.wheels / 5) }, haul = result.haul || 0;
   const ripened = [];
   const items = {};
   for (const [spot, it] of Object.entries(result.items)) {
@@ -156,7 +166,7 @@ export function dawn(g, result) {
   next.items = items;
   next.memory = memory;
   next.wheels = result.wheels + income.base + income.netted + income.cellar;
-  next.history = [...(g.history || []), { night: g.night, netted: result.netted, chased: result.chased || 0, stolen: result.stolen || 0, recovered: result.recovered || 0, saved: result.wheels, earned: income.base + income.netted + income.cellar }];
+  next.history = [...(g.history || []), { night: g.night, netted: result.netted, chased: result.chased || 0, stolen: result.stolen || 0, recovered: result.recovered || 0, haul, saved: result.wheels, earned: income.base + income.netted + income.cellar }];
   next.night = g.night + 1;
   next.post = 'bella';
   next.court = 'main';
