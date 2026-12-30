@@ -160,3 +160,12 @@ test('every character has a factory and an empty GLB slot', async () => {
     assert.ok(src.includes(`'${n}.glb': null`), n); assert.ok(src.includes(`glb: '${n}.glb'`), n);
   }
 });
+
+test('an undefended night is lost: the cats haul the Great Wheel out', async () => {
+  const { play } = await import('./bots.mjs');
+  for (const seed of [1, 7, 1207, 1208]) {
+    const g = P.newGame();
+    const a = play(g, 'idle', { seed, chalk: false });
+    assert.equal(a.result.outcome, 'lost', `idle, no defenses, night 1, seed ${seed}`);
+  }
+});

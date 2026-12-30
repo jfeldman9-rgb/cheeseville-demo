@@ -10,6 +10,7 @@ const { hypot, atan2, sin, cos, min, max, abs, PI } = Math;
 const clamp = (v, a, b) => min(b, max(a, v));
 const angDiff = (a, b) => atan2(sin(a - b), cos(a - b));
 const dist = (a, b) => hypot(a.x - b.x, a.z - b.z);
+const GUARD_R = 5.5;            // Bella this close to the Great Wheel keeps the cats from starting to haul it
 const ACTIVE = new Set(['walk', 'chew', 'sniff', 'grab', 'flee', 'haul', 'hole']);
 
 function rng(seed) {
@@ -299,6 +300,7 @@ export class Sim {
     b.safe += dt;
     if (b.safe > 5 && b.pluck < b.maxPluck) { b.pluck = min(b.maxPluck, b.pluck + dt * 0.35); }
     let mx = input.x || 0, mz = input.z || 0;
+    if (mx || mz || input.attack || input.bark || input.roll) this.bellaAct = this.time;
     const m = hypot(mx, mz);
     if (m > 1) { mx /= m; mz /= m; }
 
@@ -502,6 +504,8 @@ export class Sim {
     if (dmg >= 1) this.dropWheel(c);
     if (c.state === 'haul' && dmg >= 1 && c.type !== 'chonk') { c.state = 'walk'; c.t = 0; this.route(c); }
     this.emit('hit', { x: c.x, z: c.z, dmg, cat: c.type });
+    // With Bella idle, Indy's and the Poms' chip hits alone cannot chase off a cat hauling the Great Wheel.
+    if (c.hp <= 0 && c.state === 'haul' && this.time - (this.bellaAct || 0) >= 4) { c.hp = 1; return; }
     if (c.hp <= 0) this.scram(c);
   }
   scram(c) {                         // sent running, never harmed
@@ -662,8 +666,18 @@ export class Sim {
       this.blocks.push({ x: w.x + (w.side ? s : i * 1.3), z: w.z + (w.side ? i * 1.3 : s), px: w.x, pz: w.z, vx: w.side ? s * 8 : i * 0.8, vz: w.side ? i * 0.8 : s * 8, t: 1.3, hit: new Set() });
     }
   }
+  // Bella not guarding the Great Wheel and a few cats already round it:
+  // the cats stop nibbling the stores and haul the Great Wheel off. An undefended night loses.
+  wheelUnguarded() {
+    const g = this.great;
+    // Bella guards it by being close and by actually fighting or moving lately; standing still is not guarding.
+    return !(dist(this.bella, g) < GUARD_R && this.bella.curl <= 0 && this.time - (this.bellaAct || 0) < 4);
+  }
   chooseCheese(c) {
     const crowd = this.cats.filter(o => o.state === 'haul').length;
+    if (!crowd && this.wheelUnguarded() && this.cats.filter(o => this.active(o) && (o.state === 'grab' || o.state === 'walk') && dist(o, this.great) < 6).length >= 2) {
+      c.state = 'haul'; c.t = 0; this.emit('haul', { x: this.great.x, z: this.great.z }); return;
+    }
     if (c.type === 'chonk' || this.wheels <= 0 || crowd === 1 || this.great.s > 2 && crowd < 4) { c.state = 'haul'; c.t = 0; if (!crowd) this.emit('haul', { x: this.great.x, z: this.great.z }); return; }
     const s = STORES[dist(c, { x: STORES[0][0], z: STORES[0][1] }) < dist(c, { x: STORES[1][0], z: STORES[1][1] }) ? 0 : 1];
     c.state = 'grab'; c.t = 0; c.store = s; c.hold = 0;
